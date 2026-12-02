@@ -389,6 +389,8 @@ html:not(.dp-net) #dpChatRoot{display:none!important}
             <select id="netCfgDiff"><option value="vez">Очень лёгкий</option><option value="easy">Лёгкий</option><option value="normal" selected>Нормальный</option><option value="hard">Сложный</option></select></div>
           <div><label class="net-label" for="netCfgMax">Макс. игроков</label>
             <select id="netCfgMax"><option>2</option><option>3</option><option>4</option><option selected>5</option></select></div>
+          <div><label class="net-label" for="netCfgRegion">Регион комнаты</label>
+            <select id="netCfgRegion"><option value="eu">Европа — Metered TURN</option><option value="asia">Азия — Сингапур (Xirsys)</option></select></div>
         </div>
         <label class="net-check" for="netCfgSquad"><input type="checkbox" id="netCfgSquad"><span><b>Режим отряда</b><small>От 6 до 10 игроков. Награда FC ×0.7 при любой сложности.</small></span></label>
         <label class="net-check" for="netCfgPrivate"><input type="checkbox" id="netCfgPrivate"><span><b>Закрытая комната</b><small>Её не найдёт «случайная комната». Войти можно только по коду.</small></span></label>
@@ -566,7 +568,7 @@ function start(k){initAudio();
 }
 function over(win,why){
  S.ph='over';S.mg=null;PAD.classList.remove('on');try{music('off')}catch(e){}showP('play');S.earn=Math.floor(S.fc*fcm())+(win?Math.round(50*fcm()):0);SV.fc+=S.earn;if(S.inf)SV.best=Math.max(SV.best||0,Math.floor(S.km));sv();renderCls();renderUp();
- 
+
  document.getElementById('mt').textContent=(win?'Посадка! ':'Катастрофа. ')+why+' Пройдено: '+Math.floor(S.km)+' км, сложность: '+S.D.n+'. Заработано: '+S.earn+' FC.'+(S.inf?' Рекорд: '+SV.best+' км.':'');
  document.getElementById('menu').style.display='flex';
 }
@@ -737,7 +739,7 @@ function upd(dt){
  vit(dt);evx(dt);if(S.story)stTick(dt);if(S.km>=S.goal&&(!S.story||!S.bos)){S.ph='land';S.lt=0;S.ev=null;toast('Заходим на посадку...',5);return}
  if(S.hp<=0||(window.dpMpAllDead&&dpMpAllDead())){const r=window.dpMpDeath?dpMpDeath():null;if(r!==true)return over(false,typeof r==='string'?r:(S.o2<=0?'Вы задохнулись.':S.tp<2?'Вы замёрзли.':'Вы погибли.'))}
  if(S.pr<=20)return over(false,'Разгерметизация кабины.');
- 
+
  if(S.alt<=0){if(UL('pa')&&!S.pu1){S.pu1=1;S.alt=1500;S.fv=0;S.hp=Math.max(10,S.hp-30);if(window.dpSharedHurt)dpSharedHurt(30);S.flash=1;toast('Парашют-тормоз раскрылся! Самолёт спасён (−30% здоровья)',5)}else return over(false,'Самолёт упал.')}
  if(fires>=4)return over(false,'Пожар вызвал взрыв.');
 }
@@ -781,7 +783,7 @@ function draw(){const dpf=S.dpFlightFx||null,dps=dpf&&dpf.active?(dpf.shake||0):
  // problems
  for(const p of S.probs){
   if(p.t==='hole')drawHole(p);
-  
+
   if(p.t==='puddle'){X.fillStyle=p.b?'rgba(210,90,20,.85)':'rgba(70,140,220,.75)';X.beginPath();X.ellipse(p.x,FLOOR+1,38,6,0,0,7);X.fill()}
  }
  light();// player
@@ -1341,7 +1343,7 @@ function drawCut(c){
 }
 function finishStoryOld(){
  SV.fc+=5000;SV.sd=true;sv();renderCls();renderUp();renderMode();music('off');S.ph='over';PAD.classList.remove('on');showP('play');
- 
+
  document.getElementById('mt').textContent='Вы выжили и скрылись в лесу. Награда: 5000 FC. Режим истории пройден — прогресс можно сбросить кнопкой в меню.';
  document.getElementById('menu').style.display='flex';
 }
@@ -2639,15 +2641,16 @@ requestAnimationFrame(loop);
     if (typeof urls === 'string') return /^(stun|stuns|turn|turns):/i.test(urls);
     return Array.isArray(urls) && urls.length > 0 && urls.every(url => typeof url === 'string' && /^(stun|stuns|turn|turns):/i.test(url));
   }
-  async function resolveIceServers() {
+  async function resolveIceServers(region) {
+    const selectedRegion = region === 'asia' ? 'asia' : 'eu';
     const ice = BASE_ICE_SERVERS.map(entry => ({ ...entry, urls: Array.isArray(entry.urls) ? [...entry.urls] : entry.urls }));
+    const apiBase = location.hostname === 'multfinal3.vercel.app' ? '/api/turn' : 'https://multfinal3.vercel.app/api/turn';
     try {
       const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 7000);
+      const timeout = setTimeout(() => controller.abort(), 8000);
       let response;
-      try {
-        response = await fetch('/api/turn', { method: 'GET', cache: 'no-store', signal: controller.signal, headers: { Accept: 'application/json' } });
-      } finally { clearTimeout(timeout); }
+      try { response = await fetch(apiBase + '?region=' + selectedRegion, { method: 'GET', cache: 'no-store', signal: controller.signal, headers: { Accept: 'application/json' } }); }
+      finally { clearTimeout(timeout); }
       if (!response.ok) throw new Error('HTTP ' + response.status);
       const payload = await response.json();
       const supplied = Array.isArray(payload) ? payload : (payload.iceServers || payload.ice_servers || []);
@@ -2666,13 +2669,13 @@ requestAnimationFrame(loop);
         const key = JSON.stringify(clean);
         if (!seen.has(key)) { ice.push(clean); seen.add(key); }
       }
-      return { iceServers: ice, source: 'Metered TURN подключён' };
+      return { iceServers: ice, source: selectedRegion === 'asia' ? 'Xirsys Singapore TURN подключён' : 'Metered Europe TURN подключён', region: selectedRegion };
     } catch (error) {
-      console.warn('[Dusty Plane] Metered TURN не загрузился; используем базовые ICE-серверы:', error);
-      return { iceServers: ice, source: 'Metered TURN недоступен — используется резервный PeerJS ICE' };
+      console.warn('[Dusty Plane] TURN не загрузился (' + selectedRegion + '):', error);
+      const provider = selectedRegion === 'asia' ? 'Xirsys Singapore' : 'Metered Europe';
+      return { iceServers: ice, source: provider + ' TURN недоступен — используется резервный ICE', region: selectedRegion };
     }
-  }
-  function peerOptionsWithIce(iceServers) {
+  }  function peerOptionsWithIce(iceServers) {
     // Use the same relay-only ICE policy for every participant. This avoids
     // negotiation failures when only one side previously enabled IP privacy.
     return {
@@ -2687,7 +2690,7 @@ requestAnimationFrame(loop);
   const NET = window.DustyPlaneNetwork = {
     role: 'off', peer: null, hostConn: null, connections: new Map(),
     players: {}, roomCode: '', selfId: '', hostId: '', nick: '',
-    busy: false, gameStarted: false, lastSnapshot: 0, difficulty: 'normal', mode: 'free', iceSource: '',
+    busy: false, gameStarted: false, lastSnapshot: 0, difficulty: 'normal', mode: 'free', iceSource: '', region: 'eu',
     snapshotSeq: 0, lastSnapshotSeq: 0, lastSnapshotReceived: 0, lastResyncAt: 0
   };
 
@@ -2736,13 +2739,13 @@ requestAnimationFrame(loop);
     try { localStorage.setItem('dusty_net_nick', nick); } catch (_) {}
     return nick;
   }
+  function regionFromRoomCode(code) { return Number(code) >= 900021 ? 'asia' : 'eu'; }
   function randomCode() {
-    // Open rooms use a small reserved range (900001-900040) so that "find a random room" can probe it;
-    // closed rooms use ordinary codes that can never be discovered.
+    // Legacy EU codes remain unchanged. New Asia codes use the previously unused 900021-999999 range.
     NET._try = (NET._try || 0) + 1;
-    if (NET.isPublic && NET._try <= 6) return String(900001 + Math.floor(Math.random() * 20));
+    if (NET.isPublic && NET._try <= 6) return String((NET.region === 'asia' ? 900021 : 900001) + Math.floor(Math.random() * 20));
     NET.isPublic = false;
-    return String(Math.floor(100000 + Math.random() * 800000));
+    return NET.region === 'asia' ? String(900041 + Math.floor(Math.random() * 95959)) : String(100000 + Math.floor(Math.random() * 800000));
   }
   function playerList() { return Object.values(NET.players || {}).sort((a,b) => (a.host ? -1 : b.host ? 1 : String(a.name).localeCompare(String(b.name)))); }
   function renderLobby() {
@@ -2775,7 +2778,7 @@ requestAnimationFrame(loop);
   function broadcast(payload) {
     for (const conn of NET.connections.values()) safeSend(conn, payload);
   }
-  function lobbyPayload() { return { t: 'lobby', roomCode: NET.roomCode, players: playerList(), gameStarted: NET.gameStarted }; }
+  function lobbyPayload() { return { t: 'lobby', roomCode: NET.roomCode, region: NET.region, players: playerList(), gameStarted: NET.gameStarted }; }
   function broadcastLobby() { broadcast(lobbyPayload()); renderLobby(); }
   function waitForPeerOpen(peer, timeoutMs = 12000) {
     return new Promise((resolve, reject) => {
@@ -2810,7 +2813,7 @@ requestAnimationFrame(loop);
     NET.role = 'off'; NET.peer = null; NET.hostConn = null; NET.connections = new Map(); NET.players = {};
     NET.roomCode = ''; NET.selfId = ''; NET.hostId = ''; NET.gameStarted = false;
     NET.lastSnapshot = 0; NET.snapshotSeq = 0; NET.lastSnapshotSeq = 0;
-    NET.lastSnapshotReceived = 0; NET.lastResyncAt = 0;
+    NET.lastSnapshotReceived = 0; NET.lastResyncAt = 0; NET.region = 'eu';
     NET._positionSendState = new Map();
     NET.busy = false; NET.mode = 'free'; NET.difficulty = 'normal'; NET.iceSource = '';
     byId('netHud').style.display = 'none';
@@ -2891,7 +2894,7 @@ requestAnimationFrame(loop);
           item: null, inv: [], mg: null, seat: false, sit: false, wing: null, keys: {},
           cls: String(data.cls || 'pil'), msg: '', msgT: 0, host: false, color: ['#62c8ff','#c58bff','#7bdcb5','#ff8b7a','#d4d96b','#ff9ad5','#9aa7ff','#a3e36b','#e0b8ff','#7fe0e8'][Object.keys(NET.players).length % 10]
         };
-        safeSend(conn, { t: 'welcome', selfId: conn.peer, hostId: NET.hostId, roomCode: NET.roomCode, players: playerList(), chatHistory: (NET.chatHistory || []).slice(-80) });
+        safeSend(conn, { t: 'welcome', selfId: conn.peer, hostId: NET.hostId, roomCode: NET.roomCode, region: NET.region, players: playerList(), chatHistory: (NET.chatHistory || []).slice(-80) });
         broadcastLobby();
         setLobbyStatus('Игрок подключился.');
       } else if (data.t === 'input') {
@@ -2913,7 +2916,8 @@ requestAnimationFrame(loop);
     try {
       NET.nick = currentNick();
       await ensurePeerJS();
-      const iceSetup = await resolveIceServers();
+      NET.region = NET.region === 'asia' ? 'asia' : 'eu';
+      const iceSetup = await resolveIceServers(NET.region);
       NET.iceSource = iceSetup.source;
       NET.mode = ['free', 'inf', 'sto'].includes(MODE) ? MODE : 'free';
       let lastError = null;
@@ -2957,12 +2961,13 @@ requestAnimationFrame(loop);
     if (NET.busy) return;
     const code = String(byId('netCodeInput').value || '').replace(/\D/g, '').slice(0, 6);
     if (!/^\d{6}$/.test(code)) { setHomeStatus('Код должен состоять из 6 цифр.'); return; }
+    NET.region = regionFromRoomCode(code);
     setBusy(true, 'netJoinBtn'); setHomeStatus('Подключаемся к сети...');
     let peer = null, conn = null, welcomeTimer = null;
     try {
       NET.nick = currentNick();
       await ensurePeerJS();
-      const iceSetup = await resolveIceServers();
+      const iceSetup = await resolveIceServers(NET.region);
       NET.iceSource = iceSetup.source;
       peer = new Peer(peerOptionsWithIce(iceSetup.iceServers)); NET.peer = peer; NET.role = 'guest'; NET.roomCode = code;
       const peerId = await waitForPeerOpen(peer, 12000);
@@ -2981,6 +2986,7 @@ requestAnimationFrame(loop);
             if (settled) return;
             settled = true; clearTimeout(timer);
             NET.selfId = data.selfId || peerId; NET.hostId = data.hostId || '';
+            NET.region = data.region === 'asia' ? 'asia' : regionFromRoomCode(code);
             NET.chatHistory = Array.isArray(data.chatHistory) ? data.chatHistory.slice(-80) : [];
             NET.chatUnread = 0;
             NET.players = {};
@@ -3013,6 +3019,7 @@ requestAnimationFrame(loop);
     if (!data || typeof data !== 'object') return;
     if (data.t === 'lobby') {
       NET.roomCode = data.roomCode || NET.roomCode;
+      NET.region = data.region === 'asia' ? 'asia' : 'eu';
       const previousPlayers = NET.players || {};
       NET.players = {};
       (data.players || []).forEach(p => {
@@ -3186,18 +3193,24 @@ requestAnimationFrame(loop);
   }
   function advanceRemotePlayers(dt) {
     if (NET.role !== 'host' || !NET.gameStarted || !S || S.ph === 'boss' || S.ph === 'cut' || S.ph === 'over') return;
+    if (S.mg || S.dlg || S.seat || S.sit) return;
+    const puddles = Array.isArray(S.probs) ? S.probs.filter(q => q && q.t === 'puddle') : [];
     for (const p of Object.values(NET.players)) {
       if (!p || p.host || (!p.left && !p.right)) continue;
-      if (S.mg || S.dlg || S.seat || S.sit) continue;
       const direction = (p.right ? 1 : 0) - (p.left ? 1 : 0);
       if (!direction) continue;
-      const slowPuddle = S.probs.some(q => q.t === 'puddle' && Math.abs(q.x - p.x) < 38);
+      const slowPuddle = puddles.length > 0 && puddles.some(q => Math.abs(q.x - p.x) < 38);
       const speed = S.wing ? 16 : slowPuddle ? (S.cls === 'cle' ? 42 : S.cls === 'str' ? 120 : 55) : (S.cls === 'run' ? 225 : S.cls === 'tru' ? 128 : S.cls === 'acr' ? 180 : 150);
       p.x = Math.max(55, Math.min(850, p.x + direction * speed * (S.cf > 0 ? 1.35 : 1) * dt));
     }
   }
+  let dpLastNetworkDrawAt = 0;
   function drawNetworkPlayers() {
     if (NET.role === 'off' || !NET.gameStarted || !S || S.ph === 'boss' || S.ph === 'cut' || S.ph === 'over') return;
+    const now = performance.now();
+    const frameDt = dpLastNetworkDrawAt ? Math.min(0.1, Math.max(0, (now - dpLastNetworkDrawAt) / 1000)) : 1 / 60;
+    dpLastNetworkDrawAt = now;
+    const smoothing = 1 - Math.exp(-20 * frameDt);
     X.save();
     X.textAlign = 'center';
     for (const p of playerList()) {
@@ -3211,7 +3224,7 @@ requestAnimationFrame(loop);
         const targetX = Math.max(55, Math.min(850, Number(p.x) || 450));
         if (!Number.isFinite(p._renderX)) p._renderX = targetX;
         // Smooth remote-player movement between host snapshots.
-        p._renderX += (targetX - p._renderX) * 0.28;
+        p._renderX += (targetX - p._renderX) * smoothing;
         x = Math.max(55, Math.min(850, p._renderX));
         X.fillStyle = p.color || '#62c8ff';
         X.fillRect(x - 7, FLOOR - 30, 14, 30);
@@ -4356,6 +4369,7 @@ requestAnimationFrame(loop);
     NET.mode = MODE; NET.difficulty = dpFinalNormalizeDifficulty(byId('netCfgDiff').value);
     byId('netMode').value = NET.mode; byId('netDifficulty').value = NET.difficulty;
     NET.squad = byId('netCfgSquad').checked;
+    NET.region = byId('netCfgRegion').value === 'asia' ? 'asia' : 'eu';
     NET.maxPlayers = NET.squad ? Math.max(6, Math.min(10, parseInt(byId('netCfgMax').value, 10) || 6)) : Math.max(2, Math.min(5, parseInt(byId('netCfgMax').value, 10) || 5));
     NET.isPublic = !byId('netCfgPrivate').checked; NET._try = 0; NET.muteAll = false; NET.mutedIds = new Set();
     await createRoom();
@@ -4373,7 +4387,8 @@ requestAnimationFrame(loop);
     const M = { free: ['Свободный полёт', 'Free flight'], inf: ['Бесконечный', 'Endless'], sto: ['Экстренная ситуация', 'Emergency'] };
     const D = { vez: ['Очень лёгкий', 'Very easy'], easy: ['Лёгкий', 'Easy'], normal: ['Нормальный', 'Normal'], hard: ['Сложный', 'Hard'] };
     const m = M[NET.mode] || M.free, d = D[NET.difficulty] || D.normal;
-    const items = ['✈ ' + dpL(m[0], m[1]), ...(NET.squad ? ['🪖 ' + dpL('Отряд · FC ×0.7', 'Squad · FC ×0.7')] : []), '⚙ ' + dpL(d[0], d[1]), '👥 ' + dpL('до ', 'up to ') + (NET.maxPlayers || 5),
+    const regionLabel = NET.region === 'asia' ? dpL('Азия · Сингапур', 'Asia · Singapore') : dpL('Европа', 'Europe');
+    const items = ['✈ ' + dpL(m[0], m[1]), '🌍 ' + regionLabel, ...(NET.squad ? ['🪖 ' + dpL('Отряд · FC ×0.7', 'Squad · FC ×0.7')] : []), '⚙ ' + dpL(d[0], d[1]), '👥 ' + dpL('до ', 'up to ') + (NET.maxPlayers || 5),
       NET.isPublic ? '🌐 ' + dpL('Открытая', 'Open') : '🔒 ' + dpL('Закрытая', 'Private')];
     box.replaceChildren(...items.map(s => { const c = document.createElement('span'); c.className = 'net-chip'; c.textContent = s; return c; }));
   }
@@ -4381,7 +4396,7 @@ requestAnimationFrame(loop);
   renderLobby = function() { const r = dpMenuPriorRender(); dpRenderRoomInfo(); return r; };
   const dpMenuPriorPayload = lobbyPayload;
   lobbyPayload = function() {
-    return { ...dpMenuPriorPayload(), max: NET.maxPlayers, squad: !!NET.squad, pub: !!NET.isPublic, muteAll: !!NET.muteAll, muted: Array.from(NET.mutedIds) };
+    return { ...dpMenuPriorPayload(), max: NET.maxPlayers, squad: !!NET.squad, pub: !!NET.isPublic, region: NET.region, muteAll: !!NET.muteAll, muted: Array.from(NET.mutedIds) };
   };
 
   // --- chat mute (host is the admin) ---
@@ -4506,10 +4521,15 @@ requestAnimationFrame(loop);
       NET.nick = currentNick();
       setHomeStatus(dpL('Подключаемся к серверу…', 'Connecting to the server…'));
       await ensurePeerJS();
-      const ice = await resolveIceServers();
-      probe = new Peer(peerOptionsWithIce(ice.iceServers));
+      const [euResult, asiaResult] = await Promise.allSettled([resolveIceServers('eu'), resolveIceServers('asia')]);
+      const availableIce = [euResult, asiaResult].filter(result => result.status === 'fulfilled').map(result => result.value);
+      if (!availableIce.length) throw new Error('TURN недоступен для поиска комнат.');
+      const combinedIce = availableIce.flatMap(setup => setup.iceServers);
+      probe = new Peer(peerOptionsWithIce(combinedIce));
       await waitForPeerOpen(probe, 12000);
-      const codes = Array.from({ length: DP_PUB_COUNT }, (_, i) => String(DP_PUB_BASE + i));
+      const euCodes = euResult.status === 'fulfilled' ? Array.from({ length: DP_PUB_COUNT }, (_, i) => String(DP_PUB_BASE + i)) : [];
+      const asiaCodes = asiaResult.status === 'fulfilled' ? Array.from({ length: DP_PUB_COUNT }, (_, i) => String(900021 + i)) : [];
+      const codes = [...euCodes, ...asiaCodes];
       for (let i = codes.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [codes[i], codes[j]] = [codes[j], codes[i]]; }
       const open = [], silent = []; let existing = 0;
       for (let i = 0; i < codes.length && !open.length; i += 5) {
