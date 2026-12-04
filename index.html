@@ -373,6 +373,9 @@ html:not(.dp-net) #dpChatRoot{display:none!important}
         <button id="netTabCreate" type="button" role="tab">Создать комнату</button>
       </div>
       <div id="netPaneJoin">
+        <label class="net-label" for="netJoinProtocol">Сетевой режим</label>
+        <select id="netJoinProtocol"><option value="legacy" selected>Legacy · стандартный</option><option value="mesh-v2">MeshV2 · тестовый P2P</option></select>
+        <div id="netJoinProtocolNote" class="net-footnote">Для входа выбери тот же сетевой режим, что использовал создатель комнаты.</div>
         <label class="net-label" for="netCodeInput">Код комнаты</label>
         <div class="net-join-row">
           <input id="netCodeInput" inputmode="numeric" maxlength="6" placeholder="123456" autocomplete="off">
@@ -382,6 +385,9 @@ html:not(.dp-net) #dpChatRoot{display:none!important}
         <button id="netRandomBtn" class="net-primary" type="button">🎲 Найти случайную открытую комнату</button>
       </div>
       <div id="netPaneCreate" hidden>
+        <label class="net-label" for="netCreateProtocol">Сетевой режим</label>
+        <select id="netCreateProtocol"><option value="legacy" selected>Legacy · стандартный</option><option value="mesh-v2">MeshV2 · тестовый P2P</option></select>
+        <div id="netCreateProtocolNote" class="net-footnote">MeshV2 — экспериментальная полносвязная сеть. Для теста лучше 2–4 участника.</div>
         <div class="net-form-grid">
           <div><label class="net-label" for="netCfgMode">Режим рейса</label>
             <select id="netCfgMode"><option value="free">Свободный полёт</option><option value="inf">Бесконечный</option><option value="sto">Экстренная ситуация</option></select></div>
@@ -459,8 +465,19 @@ html:not(.dp-net) #dpChatRoot{display:none!important}
    2) Добавьте НОВУЮ запись в НАЧАЛО GAME_CHANGELOG: v, date, title и items (ru и en).
    Окно со списком изменений открывается у игрока один раз после обновления.
    ===================================================================== */
-window.GAME_VERSION = '1.4.1';
+window.GAME_VERSION = '1.4.2';
 window.GAME_CHANGELOG = [
+  { v: '1.4.2', date: '2026-12-04',
+    title: { ru: 'Экспериментальный MeshV2', en: 'Experimental MeshV2' },
+    items: {
+      ru: ['Добавлен экспериментальный P2P-режим MeshV2; Legacy остаётся режимом по умолчанию.',
+           'Локальное движение и мини-игры отделены от общей симуляции самолёта; добавлены журнал событий и контрольные точки.',
+           'Подключены комнаты по коду, синхронизация настроек и прямой чат MeshV2.',
+           'В Traffic Recorder добавлены счётчики MeshV2 и кнопки записи в верхней части панели разработчика.'],
+      en: ['Added experimental MeshV2 P2P networking; Legacy remains the default mode.',
+           'Local movement and minigames are separated from the shared aircraft simulation; an event journal and checkpoints were added.',
+           'Added code-based rooms, synchronized room settings and direct MeshV2 chat.',
+           'Added MeshV2 counters to Traffic Recorder and moved recording controls to the top of the developer panel.'] } },
   { v: '1.4.1', date: '2026-11-28',
     title: { ru: 'Исправление графики', en: 'Graphics fix' },
     items: {
@@ -2643,7 +2660,9 @@ requestAnimationFrame(loop);
   }
   async function resolveIceServers(region) {
     const selectedRegion = region === 'asia' ? 'asia' : 'eu';
-    const ice = BASE_ICE_SERVERS.map(entry => ({ ...entry, urls: Array.isArray(entry.urls) ? [...entry.urls] : entry.urls }));
+    // Strict relay-only: use only the selected provider's temporary ICE credentials.
+    // Do not silently fall back to public STUN/PeerJS TURN when Metered/Xirsys fails.
+    const ice = [];
     const apiBase = location.hostname === 'multfinal3.vercel.app' ? '/api/turn' : 'https://multfinal3.vercel.app/api/turn';
     try {
       const controller = new AbortController();
@@ -2673,7 +2692,7 @@ requestAnimationFrame(loop);
     } catch (error) {
       console.warn('[Dusty Plane] TURN не загрузился (' + selectedRegion + '):', error);
       const provider = selectedRegion === 'asia' ? 'Xirsys Singapore' : 'Metered Europe';
-      return { iceServers: ice, source: provider + ' TURN недоступен — используется резервный ICE', region: selectedRegion };
+      return { iceServers: [], source: provider + ' TURN недоступен — relay-only подключение отменено', region: selectedRegion };
     }
   }  function peerOptionsWithIce(iceServers) {
     // Use the same relay-only ICE policy for every participant. This avoids
@@ -2682,13 +2701,13 @@ requestAnimationFrame(loop);
       ...PEER_OPTIONS,
       config: {
         ...PEER_OPTIONS.config,
-        iceServers: iceServers || BASE_ICE_SERVERS,
+        iceServers: Array.isArray(iceServers) ? iceServers : [],
         iceTransportPolicy: 'relay'
       }
     };
   }
   const NET = window.DustyPlaneNetwork = {
-    role: 'off', peer: null, hostConn: null, connections: new Map(),
+    role: 'off', networkMode: 'legacy', peer: null, hostConn: null, connections: new Map(),
     players: {}, roomCode: '', selfId: '', hostId: '', nick: '',
     busy: false, gameStarted: false, lastSnapshot: 0, difficulty: 'normal', mode: 'free', iceSource: '', region: 'eu',
     snapshotSeq: 0, lastSnapshotSeq: 0, lastSnapshotReceived: 0, lastResyncAt: 0
@@ -2810,7 +2829,7 @@ requestAnimationFrame(loop);
     throw new Error('peerjs-load');
   }
   function clearNetworkState() {
-    NET.role = 'off'; NET.peer = null; NET.hostConn = null; NET.connections = new Map(); NET.players = {};
+    NET.role = 'off'; NET.networkMode = 'legacy'; NET.peer = null; NET.hostConn = null; NET.connections = new Map(); NET.players = {};
     NET.roomCode = ''; NET.selfId = ''; NET.hostId = ''; NET.gameStarted = false;
     NET.lastSnapshot = 0; NET.snapshotSeq = 0; NET.lastSnapshotSeq = 0;
     NET.lastSnapshotReceived = 0; NET.lastResyncAt = 0; NET.region = 'eu';
@@ -5472,6 +5491,404 @@ requestAnimationFrame(loop);
     if (/недоступен/i.test(String(r && r.source || ''))) throw new Error(dpL('Не удалось подключиться к серверу связи (TURN). Проверьте интернет и попробуйте ещё раз.', 'Could not reach the connection server (TURN). Check your internet and try again.'));
     return r;
   };
+  // Public bridge for the isolated Multiplayer 2.0 transport adapter.
+  NET.resolveIceServers = resolveIceServers;
+  NET.createPeerOptions = peerOptionsWithIce;
+
+
+// ============================================================
+// DUSTY PLANE — SEPARATE SNAPSHOT DATA CHANNEL
+// Version 1
+// Keep this block inside the main networking IIFE,
+// immediately before its closing })();
+// ============================================================
+
+NET.snapshotConnections = new Map();
+NET.snapshotConn = null;
+
+let dpSnapshotRetryTimer = null;
+let dpSnapshotRetryCount = 0;
+let dpSnapshotOpening = false;
+
+function dpSnapshotCloseAll() {
+  if (dpSnapshotRetryTimer) {
+    clearTimeout(dpSnapshotRetryTimer);
+    dpSnapshotRetryTimer = null;
+  }
+
+  dpSnapshotOpening = false;
+  dpSnapshotRetryCount = 0;
+
+  if (NET.snapshotConn) {
+    try { NET.snapshotConn.close(); } catch (_) {}
+  }
+
+  NET.snapshotConn = null;
+
+  if (NET.snapshotConnections) {
+    for (const conn of NET.snapshotConnections.values()) {
+      try { conn.close(); } catch (_) {}
+    }
+    NET.snapshotConnections.clear();
+  }
+}
+
+// Guest: create a separate channel for world snapshots.
+function dpSnapshotOpen() {
+  if (
+    NET.role !== 'guest' ||
+    !NET.peer ||
+    !NET.hostId ||
+    !NET.hostConn ||
+    !NET.hostConn.open ||
+    NET.snapshotConn ||
+    dpSnapshotOpening ||
+    dpSnapshotRetryCount >= 6
+  ) return;
+
+  dpSnapshotOpening = true;
+
+  let conn;
+
+  try {
+    conn = NET.peer.connect(NET.hostId, {
+      label: 'dp-snapshots-v1',
+      metadata: {
+        channel: 'snapshots',
+        version: 1,
+        roomCode: NET.roomCode
+      },
+      reliable: false,
+      serialization: 'json'
+    });
+  } catch (err) {
+    dpSnapshotOpening = false;
+    dpSnapshotScheduleRetry();
+    return;
+  }
+
+  NET.snapshotConn = conn;
+
+  let closed = false;
+
+  const onClosed = () => {
+    if (closed) return;
+    closed = true;
+
+    if (NET.snapshotConn === conn) {
+      NET.snapshotConn = null;
+    }
+
+    dpSnapshotOpening = false;
+
+    if (NET.role === 'guest') {
+      dpSnapshotScheduleRetry();
+    }
+  };
+
+  conn.on('open', () => {
+    if (NET.snapshotConn !== conn || NET.role !== 'guest') {
+      try { conn.close(); } catch (_) {}
+      return;
+    }
+
+    dpSnapshotOpening = false;
+    dpSnapshotRetryCount = 0;
+
+    safeSend(conn, {
+      t: 'snapshot-ready',
+      version: 1
+    });
+  });
+
+  conn.on('data', data => {
+    if (
+      NET.role !== 'guest' ||
+      !data ||
+      typeof data !== 'object' ||
+      data.t !== 'snapshot'
+    ) return;
+
+    applySnapshot(data);
+  });
+
+  conn.on('close', onClosed);
+
+  conn.on('error', err => {
+    console.warn('[Dusty net] Snapshot channel error:', err);
+    onClosed();
+    try { conn.close(); } catch (_) {}
+  });
+}
+
+function dpSnapshotScheduleRetry() {
+  if (
+    NET.role !== 'guest' ||
+    dpSnapshotRetryTimer ||
+    dpSnapshotRetryCount >= 6
+  ) return;
+
+  const delay = Math.min(
+    10000,
+    1000 * Math.pow(2, dpSnapshotRetryCount)
+  );
+
+  dpSnapshotRetryCount++;
+
+  dpSnapshotRetryTimer = setTimeout(() => {
+    dpSnapshotRetryTimer = null;
+    dpSnapshotOpen();
+  }, delay);
+}
+
+// Host: accept only correctly identified secondary channels.
+function dpSnapshotAccept(conn) {
+  const meta = conn && conn.metadata;
+
+  if (
+    !meta ||
+    meta.channel !== 'snapshots' ||
+    meta.version !== 1 ||
+    meta.roomCode !== NET.roomCode
+  ) {
+    try { conn.close(); } catch (_) {}
+    return;
+  }
+
+  const id = conn.peer;
+  let ready = false;
+
+  const onReady = () => {
+    if (
+      ready ||
+      NET.role !== 'host' ||
+      !NET.players[id] ||
+      !NET.connections.has(id)
+    ) {
+      try { conn.close(); } catch (_) {}
+      return;
+    }
+
+    ready = true;
+    NET.snapshotConnections.set(id, conn);
+
+    // Send a fresh state immediately after the channel becomes ready.
+    const control = NET.connections.get(id);
+    if (control && control.open && NET.gameStarted) {
+      sendSnapshot(true, control);
+    }
+  };
+
+  conn.on('open', () => {
+    // Wait for the guest's readiness message.
+  });
+
+  conn.on('data', data => {
+    if (!data || typeof data !== 'object') return;
+
+    if (data.t === 'snapshot-ready') {
+      onReady();
+    }
+  });
+
+  conn.on('close', () => {
+    if (NET.snapshotConnections.get(id) === conn) {
+      NET.snapshotConnections.delete(id);
+    }
+  });
+
+  conn.on('error', err => {
+    console.warn('[Dusty net] Host snapshot channel error:', err);
+
+    if (NET.snapshotConnections.get(id) === conn) {
+      NET.snapshotConnections.delete(id);
+    }
+
+    try { conn.close(); } catch (_) {}
+  });
+}
+
+// Intercept secondary connections without replacing the existing
+// control-channel acceptGuest handlers.
+const dpSplitPreviousAcceptGuest = acceptGuest;
+
+acceptGuest = function(conn) {
+  if (
+    conn &&
+    conn.metadata &&
+    conn.metadata.channel === 'snapshots'
+  ) {
+    dpSnapshotAccept(conn);
+    return;
+  }
+
+  return dpSplitPreviousAcceptGuest(conn);
+};
+
+// Open the secondary channel after the normal room handshake.
+const dpSplitPreviousJoinRoom = joinRoom;
+
+joinRoom = async function() {
+  const result = await dpSplitPreviousJoinRoom.apply(this, arguments);
+
+  if (
+    NET.role === 'guest' &&
+    NET.hostConn &&
+    NET.hostConn.open
+  ) {
+    dpSnapshotOpen();
+  }
+
+  return result;
+};
+
+// Route snapshot messages through the secondary channel.
+// All other message types continue using the original control channel.
+const dpSplitPreviousSafeSend = safeSend;
+
+safeSend = function(conn, payload) {
+  if (
+    payload &&
+    payload.t === 'snapshot' &&
+    NET.role === 'host' &&
+    conn &&
+    conn.peer
+  ) {
+    const snapshotConn = NET.snapshotConnections &&
+      NET.snapshotConnections.get(conn.peer);
+
+    if (snapshotConn && snapshotConn.open) {
+      const channel = snapshotConn.dataChannel;
+      const queued = channel
+        ? Number(channel.bufferedAmount || 0)
+        : 0;
+
+      // Do not accumulate obsolete snapshots on a slow connection.
+      if (Number.isFinite(queued) && queued > 65536) {
+        return true;
+      }
+
+      return dpSplitPreviousSafeSend(snapshotConn, payload);
+    }
+  }
+
+  return dpSplitPreviousSafeSend(conn, payload);
+};
+
+// Remove a guest's secondary channel when their control connection closes.
+const dpSplitPreviousRemoveGuest = removeGuest;
+
+removeGuest = function(id) {
+  const snapshotConn = NET.snapshotConnections &&
+    NET.snapshotConnections.get(id);
+
+  if (snapshotConn) {
+    NET.snapshotConnections.delete(id);
+    try { snapshotConn.close(); } catch (_) {}
+  }
+
+  return dpSplitPreviousRemoveGuest(id);
+};
+
+// Close all secondary channels when leaving or resetting a room.
+const dpSplitPreviousClearNetworkState = clearNetworkState;
+
+clearNetworkState = function() {
+  dpSnapshotCloseAll();
+  return dpSplitPreviousClearNetworkState.apply(this, arguments);
+};
+
+// MeshV2 uses the same private room/game closures. Publish a narrow bridge so
+// the separate MeshV2 module can call these helpers without duplicating them.
+const dpMeshPreviousRenderLobby = renderLobby;
+renderLobby = function() {
+  const result = dpMeshPreviousRenderLobby.apply(this, arguments);
+  if (NET.role === 'mesh') {
+    const coordinator = !!(NET.meshRoom && NET.meshRoom.getCoordinator() === NET.selfId);
+    const controls = byId('netHostControls'), startButton = byId('netStartBtn');
+    const modeSelect = byId('netMode'), difficultySelect = byId('netDifficulty'), note = byId('netGuestSettingsNote');
+    if (controls) controls.hidden = !coordinator || NET.gameStarted;
+    if (startButton) { startButton.hidden = !coordinator || NET.gameStarted; startButton.disabled = !coordinator || NET.gameStarted || NET.busy; }
+    if (modeSelect) modeSelect.disabled = !coordinator || NET.gameStarted;
+    if (difficultySelect) difficultySelect.disabled = !coordinator || NET.gameStarted;
+    if (note) note.hidden = coordinator;
+    setText('netPlayerCount', `${Object.keys(NET.players || {}).length} / ${NET.maxPlayers || 4}`);
+    dpRenderPlayers(); dpRenderRoomInfo();
+  }
+  return result;
+};
+const dpMeshPreviousRenderChat = dpRenderChat;
+dpRenderChat = function() {
+  const result = dpMeshPreviousRenderChat.apply(this, arguments);
+  if (NET.role === 'mesh' && NET.selfId) byId('dpChatToggle').style.display = 'inline-flex';
+  return result;
+};
+const dpMeshPreviousRefreshChat = dpRefreshChatVisibility;
+dpRefreshChatVisibility = function() {
+  if (NET.role !== 'mesh') return dpMeshPreviousRefreshChat.apply(this, arguments);
+  const active = !!NET.selfId, toggle = byId('dpChatToggle');
+  if (toggle) { toggle.style.display = active ? 'inline-flex' : 'none'; toggle.setAttribute('aria-hidden', String(!active)); }
+  if (active !== dpChatWasActive) {
+    dpChatWasActive = active;
+    if (!active) byId('dpChatPanel').hidden = true;
+    dpRenderChat();
+  }
+};
+const dpMeshPreviousSendChat = dpSendChat;
+dpSendChat = function() {
+  if (NET.role === 'mesh' && window.DustyPlaneMeshV2Integration) return window.DustyPlaneMeshV2Integration.sendMeshChat();
+  return dpMeshPreviousSendChat.apply(this, arguments);
+};
+const dpMeshPreviousStartNetworkGame = startNetworkGame;
+startNetworkGame = function() {
+  if (NET.role !== 'mesh') return dpMeshPreviousStartNetworkGame.apply(this, arguments);
+  const mesh = NET.meshRoom;
+  if (!mesh || mesh.getCoordinator() !== NET.selfId || NET.gameStarted || NET.busy) return false;
+  NET.mode = ['free', 'inf', 'sto'].includes(byId('netMode').value) ? byId('netMode').value : 'free';
+  NET.difficulty = ['vez', 'easy', 'normal', 'hard'].includes(byId('netDifficulty').value) ? byId('netDifficulty').value : 'normal';
+  MODE = NET.mode;
+  NET.roomConfig = { ...(NET.roomConfig || {}), mode: NET.mode, difficulty: NET.difficulty };
+  mesh.emitEvent('room-start', NET.roomConfig);
+  return true;
+};
+const dpMeshPreviousLeaveRoom = leaveRoom;
+leaveRoom = function() {
+  if (NET.role === 'mesh' && window.DustyPlaneMeshV2Integration) return window.DustyPlaneMeshV2Integration.leaveMeshRoom();
+  return dpMeshPreviousLeaveRoom.apply(this, arguments);
+};
+const dpMeshPreviousDrawNetworkPlayers = drawNetworkPlayers;
+drawNetworkPlayers = function() {
+  if (NET.role !== 'mesh') return dpMeshPreviousDrawNetworkPlayers.apply(this, arguments);
+  if (!NET.gameStarted || !S || S.ph === 'boss' || S.ph === 'cut' || S.ph === 'over') return;
+  X.save(); X.textAlign = 'center';
+  for (const player of playerList()) {
+    if (!player || player.id === NET.selfId) continue;
+    const targetX = Math.max(55, Math.min(850, Number(player.x) || 450));
+    if (!Number.isFinite(player._renderX)) player._renderX = targetX;
+    player._renderX += (targetX - player._renderX) * .28;
+    const x = Math.max(55, Math.min(850, player._renderX));
+    X.fillStyle = player.color || '#62c8ff'; X.fillRect(x - 7, FLOOR - 30, 14, 30);
+    X.fillStyle = '#f3d2a6'; X.beginPath(); X.arc(x, FLOOR - 34, 7, 0, Math.PI * 2); X.fill();
+    const name = cleanNick(player.name || 'Игрок');
+    X.font = 'bold 10px system-ui'; X.fillStyle = 'rgba(0,0,0,.82)'; X.fillRect(x - 44, FLOOR - 103, 88, 16);
+    X.fillStyle = '#fff'; X.fillText(name.slice(0, 18), x, FLOOR - 91);
+    if (player.item && TN[player.item]) { X.font = 'bold 9px system-ui'; X.fillStyle = '#ffd18a'; X.fillText(String(TN[player.item]), x, FLOOR - 67); }
+  }
+  X.restore();
+};
+
+window.DustyPlaneLegacyNetApi = Object.freeze({
+  resolveIceServers, ensurePeerJS, currentNick, randomCode, setBusy, setHomeStatus, setLobbyStatus,
+  showOverlay, hideOverlay, renderLobby, clearNetworkState, leaveRoom, startNetworkGame,
+  dpRenderChat, dpAddChatMessage, dpSendChat, dpRefreshChatVisibility, dpRenderPlayers, dpRenderRoomInfo,
+  dpFinalApplyRoomSettings, dpChatLocale, dpCleanChatText, dpNormalizeMessage, cleanNick, playerList,
+  getMode: () => MODE, setMode: value => { MODE = value; try { renderMode(); } catch (_) {} },
+  getGameState: () => S, setGameState: value => { S = value; }, roomPrefix: ROOM_PREFIX
+});
+
+// ============================================================
+// END OF SEPARATE SNAPSHOT DATA CHANNEL
+// ============================================================
 
 })();
 </script>
@@ -6680,4 +7097,2703 @@ window.__storyTest={TK,ident,mul32,prepList,w731,lun,eng11,RQ,rqQ,SC,begin,get A
 })();
 </script>
 
+
+<script>
+(() => {
+  'use strict';
+
+  const STORAGE_KEY = 'dpDeveloperModeEnabled';
+  const enabled = () => localStorage.getItem(STORAGE_KEY) === '1';
+  const ru = () => (document.documentElement.lang || 'ru')
+    .toLowerCase().startsWith('ru');
+
+  const metrics = {
+    fps: 0,
+    frameTime: 0,
+    tx: 0,
+    rx: 0,
+    txBytes: 0,
+    rxBytes: 0,
+    snapshots: 0,
+    gaps: 0,
+    lastSnapshot: 0,
+    snapshotSeq: null,
+    rtt: null,
+    candidate: '—',
+    connection: '—',
+    dataChannels: [],
+    buffered: 0,
+    peers: 0,
+    statsError: ''
+  };
+
+  let panel, toggle, setting;
+  let lastFrame = 0;
+  let fpsFrames = 0;
+  let lastFpsTime = performance.now();
+  let lastStatsTime = 0;
+
+  const instrumented = new WeakSet();
+
+  function bytes(data) {
+    try {
+      if (typeof data === 'string') return new Blob([data]).size;
+      if (data instanceof ArrayBuffer) return data.byteLength;
+      if (ArrayBuffer.isView(data)) return data.byteLength;
+      return new Blob([JSON.stringify(data)]).size;
+    } catch {
+      return 0;
+    }
+  }
+
+  // Includes both the normal control channel and the
+  // additional snapshot channel from the networking patch.
+  function getConnections(net) {
+    const list = [];
+
+    const add = conn => {
+      if (conn && !list.includes(conn)) list.push(conn);
+    };
+
+    add(net.hostConn);
+    add(net.snapshotConn);
+
+    if (net.connections instanceof Map) {
+      for (const conn of net.connections.values()) add(conn);
+    }
+
+    if (net.snapshotConnections instanceof Map) {
+      for (const conn of net.snapshotConnections.values()) add(conn);
+    }
+
+    return list;
+  }
+
+  function instrument(conn) {
+    if (!conn || instrumented.has(conn)) return;
+    instrumented.add(conn);
+
+    if (typeof conn.send === 'function') {
+      const originalSend = conn.send.bind(conn);
+
+      conn.send = data => {
+        metrics.tx++;
+        metrics.txBytes += bytes(data);
+
+        if (data?.t === 'snapshot') {
+          metrics.snapshots++;
+        }
+
+        return originalSend(data);
+      };
+    }
+
+    if (typeof conn.on === 'function') {
+      conn.on('data', data => {
+        metrics.rx++;
+        metrics.rxBytes += bytes(data);
+
+        if (data?.t === 'snapshot') {
+          const seq = Number(data.seq);
+
+          if (Number.isFinite(seq)) {
+            if (
+              metrics.snapshotSeq !== null &&
+              seq > metrics.snapshotSeq + 1
+            ) {
+              metrics.gaps += seq - metrics.snapshotSeq - 1;
+            }
+
+            metrics.snapshotSeq = seq;
+          }
+
+          metrics.lastSnapshot = performance.now();
+        }
+      });
+    }
+  }
+
+  function createUI() {
+    if (document.getElementById('dpDevSetting')) return;
+
+    const graphics = document.getElementById('dpGraphicsSettings');
+
+    if (graphics) {
+      setting = document.createElement('div');
+      setting.id = 'dpDevSetting';
+      setting.style.cssText =
+        'margin-top:16px;padding:12px;border:1px solid #7775;border-radius:10px;';
+
+      setting.innerHTML = `
+        <label style="display:flex;gap:10px;align-items:center;cursor:pointer">
+          <input type="checkbox" id="dpDevCheckbox">
+          <strong id="dpDevTitle"></strong>
+        </label>
+        <div id="dpDevDescription"
+          style="font-size:12px;opacity:.7;margin-top:6px"></div>
+      `;
+
+      graphics.appendChild(setting);
+
+      const checkbox = setting.querySelector('input');
+      checkbox.checked = enabled();
+
+      checkbox.addEventListener('change', () => {
+        localStorage.setItem(
+          STORAGE_KEY,
+          checkbox.checked ? '1' : '0'
+        );
+        updateUI();
+      });
+    }
+
+    toggle = document.createElement('button');
+    toggle.id = 'dpDevButton';
+    toggle.textContent = 'DEV';
+    toggle.style.cssText = `
+      display:none;position:fixed;right:14px;bottom:14px;
+      z-index:999998;padding:10px 16px;border-radius:10px;
+      border:1px solid #888;background:#171717;color:white;
+      font-weight:bold;cursor:pointer;
+    `;
+
+    document.body.appendChild(toggle);
+
+    panel = document.createElement('div');
+    panel.id = 'dpDevPanel';
+    panel.style.cssText = `
+      display:none;position:fixed;right:14px;bottom:65px;
+      z-index:999999;width:min(390px,calc(100vw - 28px));
+      max-height:70vh;overflow:auto;background:#111;
+      color:#eee;border:1px solid #777;border-radius:12px;
+      padding:14px;font:12px/1.6 monospace;
+      box-shadow:0 5px 25px #0009;
+    `;
+
+    panel.innerHTML = `
+      <div style="display:flex;justify-content:space-between;align-items:center">
+        <strong id="dpDevHeading"></strong>
+        <button id="dpDevClose">✕</button>
+      </div>
+      <div id="dpDevData"
+        style="margin-top:10px;white-space:pre-wrap"></div>
+      <div id="dpDevFoot" style="opacity:.55;margin-top:10px"></div>
+    `;
+
+    document.body.appendChild(panel);
+
+    toggle.addEventListener('click', () => {
+      panel.style.display =
+        panel.style.display === 'none' ? 'block' : 'none';
+    });
+
+    panel.querySelector('#dpDevClose').addEventListener('click', () => {
+      panel.style.display = 'none';
+    });
+
+    updateUI();
+  }
+
+  function updateUI() {
+    if (!toggle || !panel) return;
+
+    const active = enabled();
+    toggle.style.display = active ? 'block' : 'none';
+
+    const checkbox = document.getElementById('dpDevCheckbox');
+    if (checkbox) checkbox.checked = active;
+
+    const title = document.getElementById('dpDevTitle');
+    const desc = document.getElementById('dpDevDescription');
+
+    if (title) {
+      title.textContent = ru() ? 'Режим разработчика' : 'Developer Mode';
+    }
+
+    if (desc) {
+      desc.textContent = ru()
+        ? 'Для диагностики сети и разработки собственных портов игры.'
+        : 'For network diagnostics and development of your own game ports.';
+    }
+
+    panel.querySelector('#dpDevHeading').textContent =
+      ru() ? 'Сетевая диагностика' : 'Network diagnostics';
+
+    panel.querySelector('#dpDevFoot').textContent =
+      ru()
+        ? 'Показатели обновляются автоматически. Некоторые данные зависят от браузера.'
+        : 'Metrics update automatically. Some values depend on browser support.';
+  }
+
+  async function collectStats(conn) {
+    const pc = conn?.peerConnection || conn?._peerConnection;
+    if (!pc || typeof pc.getStats !== 'function') return;
+
+    try {
+      const report = await pc.getStats();
+      let pair = null;
+
+      report.forEach(item => {
+        if (
+          item.type === 'candidate-pair' &&
+          (item.selected || (item.nominated && item.state === 'succeeded'))
+        ) {
+          if (!pair || item.bytesReceived > pair.bytesReceived) {
+            pair = item;
+          }
+        }
+
+        if (
+          item.type === 'transport' &&
+          item.selectedCandidatePairId
+        ) {
+          pair = report.get(item.selectedCandidatePairId) || pair;
+        }
+      });
+
+      if (pair?.currentRoundTripTime != null) {
+        metrics.rtt = Math.round(
+          pair.currentRoundTripTime * 1000
+        );
+      }
+
+      if (pair) {
+        const local = report.get(pair.localCandidateId);
+        const remote = report.get(pair.remoteCandidateId);
+
+        if (local && remote) {
+          metrics.candidate =
+            `${local.candidateType || '?'} → ${remote.candidateType || '?'}`;
+        }
+      }
+
+      metrics.connection =
+        pc.connectionState || pc.iceConnectionState || '—';
+
+      metrics.statsError = '';
+    } catch (error) {
+      metrics.statsError = error.message || 'getStats error';
+    }
+  }
+
+  function render() {
+    if (!enabled() || !panel) return;
+
+    const net = window.DustyPlaneNetwork;
+    if (!net) return;
+
+    const connections = getConnections(net);
+    connections.forEach(instrument);
+
+    metrics.peers = connections.length;
+
+    const channels = connections.map(conn => {
+      const label = conn.label || 'control';
+      const state = conn.dataChannel?.readyState || '—';
+      return `${label}: ${state}`;
+    });
+
+    metrics.dataChannels = channels;
+    metrics.buffered = connections.reduce((sum, conn) => {
+      return sum + Number(conn.dataChannel?.bufferedAmount || 0);
+    }, 0);
+
+    const age = metrics.lastSnapshot
+      ? ((performance.now() - metrics.lastSnapshot) / 1000).toFixed(2) + ' s'
+      : '—';
+
+    const lines = [
+      `Role: ${net.role || '—'}`,
+      `Region: ${net.region || '—'}`,
+      `ICE source: ${net.iceSource || '—'}`,
+      `Peers: ${metrics.peers}`,
+      '',
+      `Connection: ${metrics.connection}`,
+      `ICE candidates: ${metrics.candidate}`,
+      `RTT: ${metrics.rtt ?? 'N/A'} ms`,
+      '',
+      'DataChannels:',
+      ...(channels.length ? channels : ['No active channels']),
+      `Combined queue: ${metrics.buffered} bytes`,
+      '',
+      `FPS: ${metrics.fps}`,
+      `Frame time: ${metrics.frameTime.toFixed(1)} ms`,
+      `Snapshots sent: ${metrics.snapshots}`,
+      `Sequence gaps: ${metrics.gaps}`,
+      `Last snapshot: ${age}`,
+      '',
+      `Packets sent: ${metrics.tx}`,
+      `Packets received: ${metrics.rx}`,
+      `Bytes sent: ${metrics.txBytes}`,
+      `Bytes received: ${metrics.rxBytes}`,
+      metrics.statsError ? `Stats error: ${metrics.statsError}` : ''
+    ];
+
+    panel.querySelector('#dpDevData').textContent =
+      lines.filter(Boolean).join('\n');
+  }
+
+  function frameLoop(time) {
+    if (lastFrame) {
+      metrics.frameTime = time - lastFrame;
+    }
+
+    lastFrame = time;
+    fpsFrames++;
+
+    if (time - lastFpsTime >= 1000) {
+      metrics.fps = Math.round(
+        fpsFrames * 1000 / (time - lastFpsTime)
+      );
+
+      fpsFrames = 0;
+      lastFpsTime = time;
+    }
+
+    requestAnimationFrame(frameLoop);
+  }
+
+  async function loop() {
+    createUI();
+    updateUI();
+
+    const net = window.DustyPlaneNetwork;
+
+    if (enabled() && net) {
+      const connections = getConnections(net);
+      connections.forEach(instrument);
+
+      if (performance.now() - lastStatsTime > 1000) {
+        lastStatsTime = performance.now();
+
+        const control = net.hostConn ||
+          connections.find(conn => conn.label !== 'dp-snapshots-v1') ||
+          connections[0];
+
+        if (control) await collectStats(control);
+      }
+
+      render();
+    }
+
+    requestAnimationFrame(() => setTimeout(loop, 500));
+  }
+
+  requestAnimationFrame(frameLoop);
+  loop();
+
+  const languageObserver = new MutationObserver(updateUI);
+  languageObserver.observe(document.documentElement, {
+    attributes: true,
+    attributeFilter: ['lang']
+  });
+})();
+</script>
+
+
+<script>
+(() => {
+  'use strict';
+  if (window.__DP_DIAG_V2__) return;
+  window.__DP_DIAG_V2__ = true;
+
+  const DEV_KEY = 'dpDeveloperModeEnabled';
+  const CFG_KEY = 'dpLagMachineConfigV1';
+  const MAX_SAMPLES = 2400; // 10 minutes at 250 ms
+  const SAMPLE_MS = 250;
+  const $ = id => document.getElementById(id);
+  const now = () => performance.now();
+  const isRu = () => (document.documentElement.lang || 'ru').toLowerCase().startsWith('ru');
+  const devEnabled = () => { try { return localStorage.getItem(DEV_KEY) === '1'; } catch (_) { return false; } };
+  const readCfg = () => {
+    try {
+      const x = JSON.parse(localStorage.getItem(CFG_KEY) || '{}');
+      return {
+        enabled: !!x.enabled,
+        delay: Math.max(0, Math.min(5000, Number.isFinite(Number(x.delay)) ? Number(x.delay) : 750)),
+        jitter: Math.max(0, Math.min(2000, Number.isFinite(Number(x.jitter)) ? Number(x.jitter) : 100)),
+        loss: Math.max(0, Math.min(50, Number.isFinite(Number(x.loss)) ? Number(x.loss) : 0))
+      };
+    } catch (_) { return { enabled: false, delay: 750, jitter: 100, loss: 0 }; }
+  };
+  let lagCfg = readCfg();
+  const saveCfg = () => { try { localStorage.setItem(CFG_KEY, JSON.stringify(lagCfg)); } catch (_) {} };
+
+  const state = {
+    recording: false, startedAt: 0, samples: [], liveSamples: [], events: [],
+    fps: 0, frameTime: 0, lastFrame: 0, frameCount: 0, fpsAt: now(),
+    rtt: null, iceRtt: null, snapshotAge: null, snapshotGaps: 0,
+    tx: 0, rx: 0, txBytes: 0, rxBytes: 0, queue: 0,
+    profilerOn: true, profile: Object.create(null), longTasks: 0,
+    connections: 0, meshDiagnostics: null, lastSampleAt: 0, timer: null, ui: null
+  };
+  const connState = new WeakMap();
+  const wrappedFunctions = new WeakSet();
+  const connSet = new Set();
+
+  function bytesOf(data) {
+    try {
+      if (typeof data === 'string') return new Blob([data]).size;
+      if (data instanceof ArrayBuffer) return data.byteLength;
+      if (ArrayBuffer.isView(data)) return data.byteLength;
+      return new Blob([JSON.stringify(data)]).size;
+    } catch (_) { return 0; }
+  }
+  function isGameplayPacket(data) {
+    if (!data || typeof data !== 'object') return false;
+    const type = String(data.t || '');
+    return ['snapshot', 'input', 'player-state', 'object-state', 'event', 'command',
+      'event-ack', 'event-request', 'event-replay', 'event-resync-required',
+      'checkpoint', 'checkpoint-response', 'checkpoint-request', 'checkpoint-missing',
+      'handoff-start', 'handoff-summary', 'handoff-proposal', 'handoff-ack',
+      'handoff-nack', 'handoff-commit', 'handoff-blocked'].includes(type);
+  }
+  function jitterDelay() {
+    return Math.max(0, lagCfg.delay + (Math.random() * 2 - 1) * lagCfg.jitter);
+  }
+  function noteEvent(type, detail) {
+    const item = { at: Math.round(now()), type, detail: String(detail || '') };
+    state.events.push(item);
+    if (state.events.length > 1000) state.events.shift();
+  }
+  function profileCall(name, duration, stack) {
+    if (!state.profilerOn) return;
+    const p = state.profile[name] || (state.profile[name] = { calls: 0, total: 0, max: 0, slow: 0, location: '—' });
+    p.calls++;
+    p.total += duration;
+    if (duration > p.max) { p.max = duration; p.location = stack || p.location; }
+    if (duration >= 16) p.slow++;
+  }
+  function callerLocation() {
+    try {
+      const lines = String(new Error().stack || '').split('\n').slice(2);
+      const line = lines.find(x => /index\.html|dustyplane/i.test(x)) || lines[0] || '';
+      const m = line.match(/(?:\(|@)([^()@]+):(\d+):(\d+)\)?$/);
+      return m ? `${m[1].split('/').pop()}:${m[2]}` : line.trim().slice(0, 100) || 'не определено';
+    } catch (_) { return 'не определено'; }
+  }
+  function wrapGlobal(name) {
+    const fn = window[name];
+    if (typeof fn !== 'function' || wrappedFunctions.has(fn)) return;
+    const wrapped = function(...args) {
+      if (!state.profilerOn || !devEnabled()) return fn.apply(this, args);
+      const t0 = now();
+      try { return fn.apply(this, args); }
+      finally { profileCall(name, now() - t0, callerLocation()); }
+    };
+    try { Object.defineProperty(wrapped, 'name', { value: `dpProfile_${name}` }); } catch (_) {}
+    window[name] = wrapped;
+    wrappedFunctions.add(wrapped);
+  }
+
+  function instrumentConnection(conn) {
+    if (!conn || connSet.has(conn)) return;
+    connSet.add(conn);
+    const cs = {
+      sendOriginal: typeof conn.send === 'function' ? conn.send.bind(conn) : null,
+      emitOriginal: typeof conn.emit === 'function' ? conn.emit.bind(conn) : null,
+      sendAt: 0, receiveAt: 0, scheduledSend: 0, scheduledReceive: 0,
+      pingSent: new Map(), seq: null, lastSnapshotAt: 0,
+      appRtt: null, iceRtt: null, delayedSend: 0, delayedReceive: 0,
+      sendQueue: 0, receiveQueue: 0, pingCounter: 0
+    };
+    connState.set(conn, cs);
+
+    if (cs.sendOriginal) {
+      conn.send = function(data) {
+        const n = bytesOf(data);
+        state.tx++; state.txBytes += n;
+        if (!devEnabled() || !lagCfg.enabled || !isGameplayPacket(data)) {
+          const t0 = now(), source = callerLocation();
+          if (data && data.t === 'snapshot') cs.lastSnapshotAt = now();
+          try { return cs.sendOriginal(data); }
+          finally { profileCall('PeerJS send', now() - t0, source); }
+        }
+        if (Math.random() * 100 < lagCfg.loss) {
+          noteEvent('simulated-drop-out', data.t);
+          return;
+        }
+        const delay = jitterDelay();
+        const source = callerLocation();
+        const due = Math.max(now() + delay, cs.scheduledSend + 1);
+        cs.scheduledSend = due;
+        cs.sendQueue++;
+        const wait = Math.max(0, due - now());
+        setTimeout(() => {
+          cs.sendQueue = Math.max(0, cs.sendQueue - 1);
+          if (!conn.open) return;
+          const t0 = now();
+          if (data && data.t === 'snapshot') cs.lastSnapshotAt = now();
+          try { cs.sendOriginal(data); }
+          catch (e) { console.warn('[DP diagnostics] delayed send failed', e); }
+          profileCall('PeerJS send (delayed)', now() - t0, source);
+        }, wait);
+        noteEvent('simulated-delay-out', `${data.t}:${Math.round(delay)}ms`);
+      };
+    }
+
+    // PeerJS DataConnection emits `data` after receiving a WebRTC message.
+    // Wrapping emit delays delivery to game listeners without changing ICE/TURN.
+    if (cs.emitOriginal) {
+      conn.emit = function(eventName, ...args) {
+        if (eventName !== 'data') return cs.emitOriginal(eventName, ...args);
+        const data = args[0];
+        const n = bytesOf(data);
+        state.rx++; state.rxBytes += n;
+        if (!devEnabled() || !lagCfg.enabled || !isGameplayPacket(data)) {
+          const t0 = now(), source = callerLocation();
+          try { return cs.emitOriginal(eventName, ...args); }
+          finally { profileCall('PeerJS data dispatch', now() - t0, source); }
+        }
+        if (Math.random() * 100 < lagCfg.loss) {
+          noteEvent('simulated-drop-in', data.t);
+          return false;
+        }
+        const delay = jitterDelay();
+        const source = callerLocation();
+        const due = Math.max(now() + delay, cs.scheduledReceive + 1);
+        cs.scheduledReceive = due;
+        cs.receiveQueue++;
+        setTimeout(() => {
+          cs.receiveQueue = Math.max(0, cs.receiveQueue - 1);
+          if (conn.open) { const t0 = now(); try { cs.emitOriginal(eventName, ...args); } finally { profileCall('PeerJS data dispatch (delayed)', now() - t0, source); } }
+        }, Math.max(0, due - now()));
+        noteEvent('simulated-delay-in', `${data.t}:${Math.round(delay)}ms`);
+        return true;
+      };
+    }
+
+    // Application RTT probe. Diagnostic packets bypass the artificial lag layer,
+    // so measured network RTT stays separate from the configured simulation.
+    if (typeof conn.on === 'function') {
+      conn.on('data', data => {
+        if (!data || typeof data !== 'object') return;
+        if (data.t === '__dpdiag_ping') {
+          try { cs.sendOriginal && cs.sendOriginal({ t: '__dpdiag_pong', id: data.id, sent: data.sent }); } catch (_) {}
+          return;
+        }
+        if (data.t === '__dpdiag_pong' && cs.pingSent.has(data.id)) {
+          const sent = cs.pingSent.get(data.id);
+          cs.pingSent.delete(data.id);
+          cs.appRtt = Math.max(0, now() - sent);
+          cs.pingCounter++;
+          return;
+        }
+        if (data.t === 'snapshot') {
+          cs.lastSnapshotAt = now();
+          state.snapshotAge = 0;
+          const seq = Number(data.seq);
+          if (Number.isFinite(seq)) {
+            if (cs.seq != null && seq > cs.seq + 1) state.snapshotGaps += seq - cs.seq - 1;
+            cs.seq = seq;
+          }
+        }
+      });
+    }
+  }
+
+  function getConnections() {
+    const net = window.DustyPlaneNetwork;
+    const list = [];
+    if (net && net.hostConn) list.push(net.hostConn);
+    if (net && net.snapshotConn) list.push(net.snapshotConn);
+    if (net && net.connections instanceof Map) for (const c of net.connections.values()) if (c && !list.includes(c)) list.push(c);
+    if (net && net.snapshotConnections instanceof Map) for (const c of net.snapshotConnections.values()) if (c && !list.includes(c)) list.push(c);
+    try {
+      const meshRoom = net && net.meshRoom;
+      if (meshRoom && typeof meshRoom.getConnections === 'function') {
+        for (const c of meshRoom.getConnections()) if (c && !list.includes(c)) list.push(c);
+      } else {
+        const mesh = window.DustyPlaneMeshV2;
+        if (mesh && typeof mesh.getConnections === 'function') for (const c of mesh.getConnections()) if (c && !list.includes(c)) list.push(c);
+      }
+    } catch (_) {}
+    return list.filter(c => c && c.open);
+  }
+  function sendProbe(conn) {
+    const cs = connState.get(conn);
+    if (!cs || !cs.sendOriginal || !conn.open) return;
+    const id = `${Math.random().toString(36).slice(2)}-${Math.floor(now())}`;
+    cs.pingSent.set(id, now());
+    if (cs.pingSent.size > 8) cs.pingSent.delete(cs.pingSent.keys().next().value);
+    try { cs.sendOriginal({ t: '__dpdiag_ping', id, sent: Date.now() }); } catch (_) {}
+  }
+  async function collectIceRtt(conn) {
+    const pc = conn && (conn.peerConnection || conn._peerConnection);
+    if (!pc || typeof pc.getStats !== 'function') return null;
+    try {
+      const report = await pc.getStats();
+      let best = null;
+      report.forEach(item => {
+        if (item.type === 'candidate-pair' && item.state === 'succeeded' && (item.selected || item.nominated)) {
+          if (!best || (item.bytesReceived || 0) > (best.bytesReceived || 0)) best = item;
+        }
+      });
+      return best && Number.isFinite(best.currentRoundTripTime) ? best.currentRoundTripTime * 1000 : null;
+    } catch (_) { return null; }
+  }
+  function sample() {
+    if (!devEnabled()) return;
+    const net = window.DustyPlaneNetwork;
+    const conns = getConnections();
+    conns.forEach(instrumentConnection);
+    state.connections = conns.length;
+    const t = now();
+    let rtts = [], ice = [], queue = 0, snapTimes = [];
+    for (const c of conns) {
+      const cs = connState.get(c);
+      if (!cs) continue;
+      if (cs.appRtt != null) rtts.push(cs.appRtt);
+      queue += Number(c.dataChannel && c.dataChannel.bufferedAmount || 0) + cs.sendQueue + cs.receiveQueue;
+      if (cs.lastSnapshotAt) snapTimes.push(t - cs.lastSnapshotAt);
+      if (cs.iceRtt == null || t - (cs._iceCheckedAt || 0) > 2500) {
+        cs._iceCheckedAt = t;
+        collectIceRtt(c).then(v => { if (v != null) cs.iceRtt = v; });
+      }
+      if (cs.iceRtt != null) ice.push(cs.iceRtt);
+      if (t - (cs._probeAt || 0) > 1000) { cs._probeAt = t; sendProbe(c); }
+    }
+    state.rtt = rtts.length ? rtts.reduce((a,b)=>a+b,0)/rtts.length : null;
+    state.iceRtt = ice.length ? ice.reduce((a,b)=>a+b,0)/ice.length : null;
+    state.snapshotAge = snapTimes.length ? Math.max(...snapTimes) : null;
+    state.queue = queue;
+    const meshRoom = net && net.meshRoom;
+    state.meshDiagnostics = meshRoom && typeof meshRoom.getDiagnostics === 'function' ? meshRoom.getDiagnostics() : null;
+    const md = state.meshDiagnostics;
+    const sample = {
+      ms: Math.round(t - (state.recording ? state.startedAt : state.fpsAt)),
+      appRtt: state.rtt == null ? null : +state.rtt.toFixed(1),
+      iceRtt: state.iceRtt == null ? null : +state.iceRtt.toFixed(1),
+      snapshotAge: state.snapshotAge == null ? null : +((state.snapshotAge) / 1000).toFixed(2),
+      gaps: state.snapshotGaps, meshEventGaps: md ? md.eventGaps : null,
+      duplicates: md ? md.duplicates : null, retransmits: md ? md.retransmits : null,
+      unackedEvents: md ? md.unackedEvents : null,
+      checkpointRequests: md ? md.checkpointRequests : null, resyncRequests: md ? md.resyncRequests : null,
+      ownershipChanges: md ? md.ownershipChanges : null, predictionCorrections: md ? md.predictionCorrections : null,
+      fps: state.fps, frameTime: +state.frameTime.toFixed(1),
+      queue: Math.round(queue), tx: state.tx, rx: state.rx, txBytes: state.txBytes, rxBytes: state.rxBytes,
+      peers: state.connections, simulated: !!(lagCfg.enabled && devEnabled()), simulatedDelay: lagCfg.enabled && devEnabled() ? lagCfg.delay : 0, simulatedJitter: lagCfg.enabled && devEnabled() ? lagCfg.jitter : 0, simulatedLoss: lagCfg.enabled && devEnabled() ? lagCfg.loss : 0
+    };
+    state.lastSample = sample;
+    // Keep a rolling live history even before the user starts a recording.
+    // Recording remains a separate, explicitly started export session.
+    state.liveSamples.push(sample);
+    if (state.liveSamples.length > MAX_SAMPLES) state.liveSamples.shift();
+    if (state.recording) {
+      state.samples.push(sample);
+      if (state.samples.length > MAX_SAMPLES) state.samples.shift();
+    }
+    render();
+  }
+
+  function frameTick() {
+    const t = now();
+    if (state.lastFrame) {
+      const dt = t - state.lastFrame;
+      state.frameTime = dt;
+      state.frameCount++;
+      if (t - state.fpsAt >= 1000) {
+        state.fps = Math.round(state.frameCount * 1000 / (t - state.fpsAt));
+        state.frameCount = 0; state.fpsAt = t;
+      }
+    }
+    state.lastFrame = t;
+    requestAnimationFrame(frameTick);
+  }
+
+  function addStyles() {
+    if ($('dpDiagV2Styles')) return;
+    const s = document.createElement('style'); s.id = 'dpDiagV2Styles';
+    s.textContent = `
+      #dpDiagV2{margin-top:12px;padding:12px;border:1px solid #64748b66;border-radius:10px;background:#111827;color:#f8fafc;font:12px/1.45 system-ui,sans-serif}
+      #dpDiagV2 button,#dpDiagV2 input{font:inherit}#dpDiagV2 button{border:1px solid #64748b;border-radius:7px;padding:7px 10px;background:#273449;color:#fff;cursor:pointer}#dpDiagV2 button:disabled{opacity:.45;cursor:default}
+      #dpDiagV2 .dpd-row{display:flex;flex-wrap:wrap;gap:7px;align-items:center;margin:7px 0}#dpDiagV2 .dpd-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px;margin:8px 0}
+      #dpDiagV2 .dpd-stat{padding:7px;border-radius:7px;background:#ffffff0d;min-width:0}#dpDiagV2 .dpd-stat small{display:block;color:#aebbd0;font-size:10px}#dpDiagV2 .dpd-stat b{font-size:16px;overflow-wrap:anywhere}
+      #dpDiagV2 label{display:flex;gap:6px;align-items:center;flex-wrap:wrap}#dpDiagV2 input[type=number]{width:76px;padding:5px;background:#0b1220;color:#fff;border:1px solid #52627a;border-radius:6px}
+      #dpDiagV2 canvas{display:block;width:100%;height:auto;aspect-ratio:15/4;min-height:100px;background:#0b1220;border:1px solid #334155;border-radius:7px;margin:8px 0}
+      #dpDiagV2 .dpd-muted{color:#aebbd0;font-size:10px}#dpDiagV2 .dpd-bad{color:#fca5a5}#dpDiagV2 .dpd-good{color:#86efac}#dpDiagV2 pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:180px;overflow:auto;background:#0b1220;padding:8px;border-radius:7px}
+      #dpLagCreate{margin:10px 0;padding:10px;border:1px dashed #eab30888;border-radius:9px;background:#713f120f;color:#f8fafc;font:12px/1.4 system-ui,sans-serif}#dpLagCreate[hidden]{display:none}#dpLagCreate .dpd-row{display:flex;gap:9px;flex-wrap:wrap;margin:7px 0}#dpLagCreate input[type=number]{width:70px;background:#111827;color:#fff;border:1px solid #64748b;border-radius:6px;padding:5px}
+    `;
+    document.head.appendChild(s);
+  }
+  function makeLagControls(parent, idPrefix) {
+    const box = document.createElement('div');
+    box.innerHTML = `
+      <label><input type="checkbox" id="${idPrefix}Enabled"> <b>${isRu()?'Включить Lag Machine':'Enable Lag Machine'}</b></label>
+      <div class="dpd-row">
+        <label>${isRu()?'Задержка, мс':'Delay, ms'} <input type="number" min="0" max="5000" step="50" id="${idPrefix}Delay"></label>
+        <label>Jitter, ms <input type="number" min="0" max="2000" step="25" id="${idPrefix}Jitter"></label>
+        <label>${isRu()?'Потери, %':'Drop, %'} <input type="number" min="0" max="50" step="1" id="${idPrefix}Loss"></label>
+      </div>
+      <div class="dpd-muted">${isRu()?'Задерживаются игровые пакеты Legacy и MeshV2 (состояния, события и контрольные точки). Сигнализация PeerJS и диагностические ping не затрагиваются.':'Legacy and MeshV2 gameplay packets (state, events and checkpoints) are delayed. PeerJS signaling and diagnostic pings are excluded.'}</div>`;
+    parent.appendChild(box);
+    const sync = () => {
+      const cfg = readCfg();
+      $(idPrefix+'Enabled').checked = cfg.enabled;
+      $(idPrefix+'Delay').value = cfg.delay;
+      $(idPrefix+'Jitter').value = cfg.jitter;
+      $(idPrefix+'Loss').value = cfg.loss;
+    };
+    const change = () => {
+      lagCfg = {
+        enabled: $(idPrefix+'Enabled').checked,
+        delay: Math.max(0, Math.min(5000, Number($(idPrefix+'Delay').value) || 0)),
+        jitter: Math.max(0, Math.min(2000, Number($(idPrefix+'Jitter').value) || 0)),
+        loss: Math.max(0, Math.min(50, Number($(idPrefix+'Loss').value) || 0))
+      };
+      saveCfg();
+      noteEvent('lag-config', JSON.stringify(lagCfg));
+      render();
+    };
+    [idPrefix+'Enabled',idPrefix+'Delay',idPrefix+'Jitter',idPrefix+'Loss'].forEach(id => $(id).addEventListener('change', change));
+    sync();
+    return { sync };
+  }
+
+  function createUI() {
+    addStyles();
+    const settings = $('dpGraphicsSettings');
+    if (settings && !$('dpDevCheckbox')) {
+      const row = document.createElement('label'); row.className = 'dp-gfx-toggle'; row.innerHTML = '<input id="dpDevCheckbox" type="checkbox"><span><b>Режим разработчика / Developer Mode</b><br><small>Сетевая диагностика и тестовые инструменты</small></span>';
+      settings.appendChild(row);
+      $('dpDevCheckbox').checked = devEnabled();
+      $('dpDevCheckbox').addEventListener('change', () => {
+        try { localStorage.setItem(DEV_KEY, $('dpDevCheckbox').checked ? '1' : '0'); } catch (_) {}
+        updateVisibility();
+      });
+    }
+
+    const createPane = $('netPaneCreate');
+    if (createPane && !$('dpLagCreate')) {
+      const lag = document.createElement('div'); lag.id = 'dpLagCreate'; lag.hidden = true;
+      const h = document.createElement('b'); h.textContent = isRu() ? 'Тестовая нагрузка сети' : 'Network simulation'; lag.appendChild(h);
+      makeLagControls(lag, 'dpLagRoom');
+      const anchor = createPane.querySelector('.net-footnote') || $('netCreateGo');
+      createPane.insertBefore(lag, anchor || null);
+      window.__dpLagRoomControls = { sync: () => {
+        lag.hidden = !devEnabled();
+        const c = readCfg();
+        $('dpLagRoomEnabled').checked = c.enabled;
+        $('dpLagRoomDelay').value = c.delay; $('dpLagRoomJitter').value = c.jitter; $('dpLagRoomLoss').value = c.loss;
+      }};
+    }
+
+    const oldPanel = $('dpDevPanel');
+    const root = document.createElement('section'); root.id = 'dpDiagV2';
+    root.innerHTML = `
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><b>Traffic Recorder V3 · Mesh Diagnostics</b><span id="dpdStatus" class="dpd-muted">${isRu()?'Ожидание':'Idle'}</span></div>
+      <div class="dpd-row"><button id="dpdStart">${isRu()?'Начать запись':'Start recording'}</button><button id="dpdStop" disabled>${isRu()?'Остановить':'Stop'}</button><button id="dpdExport" disabled>${isRu()?'Экспорт JSON':'Export JSON'}</button><button id="dpdClear">${isRu()?'Сброс':'Reset'}</button></div>
+      <div class="dpd-grid">
+        <div class="dpd-stat"><small>App RTT</small><b id="dpdRtt">—</b></div>
+        <div class="dpd-stat"><small>ICE RTT</small><b id="dpdIce">—</b></div>
+        <div class="dpd-stat"><small>FPS / Frame</small><b id="dpdFps">—</b></div>
+        <div class="dpd-stat"><small>Snapshot age / gaps</small><b id="dpdAge">—</b></div>
+        <div class="dpd-stat"><small>Mesh event gaps</small><b id="dpdEventGaps">N/A</b></div>
+        <div class="dpd-stat"><small>Duplicates / Retransmits</small><b id="dpdDuplicates">N/A</b></div>
+        <div class="dpd-stat"><small>Unacked events</small><b id="dpdUnacked">N/A</b></div>
+        <div class="dpd-stat"><small>Checkpoint / Resync requests</small><b id="dpdRecovery">N/A</b></div>
+        <div class="dpd-stat"><small>Ownership changes</small><b id="dpdOwners">N/A</b></div>
+        <div class="dpd-stat"><small>Prediction corrections</small><b id="dpdCorrections">N/A</b></div>
+        <div class="dpd-stat"><small>Queue</small><b id="dpdQueue">0 B</b></div>
+        <div class="dpd-stat"><small>Simulated delay</small><b id="dpdSim">OFF</b></div>
+      </div>
+      <canvas id="dpdChart" width="900" height="240" role="img" aria-label="Network latency chart"></canvas>
+      <div class="dpd-muted">${isRu()?'График показывает App RTT (сплошная линия) и ICE RTT (пунктир). Если соединения нет, значения будут N/A.':'Chart: App RTT (solid) and ICE RTT (dashed). Values are N/A without an active peer.'}</div>
+      <details style="margin-top:8px" open><summary>${isRu()?'Соединения по участникам':'Per-peer connections'}</summary><pre id="dpdPeers">—</pre></details>
+      <details style="margin-top:8px"><summary>${isRu()?'Lag Machine':'Lag Machine'}</summary><div id="dpdLagControls"></div><div id="dpdLagState" class="dpd-muted"></div></details>
+      <details style="margin-top:8px" open><summary>${isRu()?'Code Profiler':'Code Profiler'}</summary><label style="margin:7px 0"><input id="dpdProfilerOn" type="checkbox" checked> ${isRu()?'Измерять глобальные игровые функции и WebRTC dispatch':'Profile global game functions and WebRTC dispatch'}</label><pre id="dpdProfile">${isRu()?'Пока нет измерений.':'No measurements yet.'}</pre><div class="dpd-muted">${isRu()?'Профилируются доступные глобальные upd/draw, PeerJS send/emit и Long Tasks. Строка — место вызова из stack trace, а не гарантированная виновная строка внутри функции.':'Profiles exposed global upd/draw, PeerJS send/emit and Long Tasks. Location is the caller from a stack trace, not guaranteed to be the exact slow source line.'}</div></details>
+      <details style="margin-top:8px"><summary>${isRu()?'События записи':'Recording events'}</summary><pre id="dpdEvents">—</pre></details>
+      <div class="dpd-muted" style="margin-top:8px">${isRu()?'Важно: искусственная задержка не меняет реальный ping до TURN. Диагностические ping обходят симулятор. Наиболее полезно тестировать с реальным вторым участником.':'Note: artificial delay does not change real RTT to TURN. Diagnostic pings bypass the simulator. A real second participant is needed for an end-to-end test.'}</div>`;
+    if (oldPanel) oldPanel.insertBefore(root, oldPanel.firstChild);
+    else document.body.appendChild(root);
+    makeLagControls($('dpdLagControls'), 'dpLagPanel');
+    $('dpdStart').addEventListener('click', startRecording);
+    $('dpdStop').addEventListener('click', stopRecording);
+    $('dpdExport').addEventListener('click', exportRecording);
+    $('dpdClear').addEventListener('click', clearRecording);
+    $('dpdProfilerOn').addEventListener('change', () => { state.profilerOn = $('dpdProfilerOn').checked; });
+    state.ui = root;
+    updateVisibility();
+  }
+
+  function updateVisibility() {
+    const active = devEnabled();
+    if (state.ui) state.ui.style.display = active ? 'block' : 'none';
+    if ($('dpLagCreate')) $('dpLagCreate').hidden = !active;
+    if (window.__dpLagRoomControls) window.__dpLagRoomControls.sync();
+  }
+  function startRecording() {
+    state.samples = []; state.events = []; state.snapshotGaps = 0; state.startedAt = now(); state.recording = true;
+    for (const c of getConnections()) { const cs = connState.get(c); if (cs) cs.seq = null; }
+    noteEvent('recording-start', `role=${window.DustyPlaneNetwork?.role || 'off'}`);
+    $('dpdStart').disabled = true; $('dpdStop').disabled = false; $('dpdExport').disabled = true;
+    $('dpdStatus').textContent = isRu() ? 'Запись…' : 'Recording…';
+  }
+  function stopRecording() {
+    if (!state.recording) return;
+    state.recording = false; noteEvent('recording-stop', `${state.samples.length} samples`);
+    $('dpdStart').disabled = false; $('dpdStop').disabled = true; $('dpdExport').disabled = !state.samples.length;
+    $('dpdStatus').textContent = isRu() ? `Готово · ${state.samples.length} точек` : `Done · ${state.samples.length} samples`;
+    render();
+  }
+  function clearRecording() {
+    state.recording = false; state.samples = []; state.liveSamples = []; state.events = [];
+    $('dpdStart').disabled = false; $('dpdStop').disabled = true; $('dpdExport').disabled = true;
+    $('dpdStatus').textContent = isRu() ? 'Ожидание' : 'Idle'; render();
+  }
+  function exportRecording() {
+    const report = {
+      app: 'Dusty Plane', version: 'Traffic Recorder v3 (live graph + per-peer metrics)', createdAt: new Date().toISOString(),
+      network: { role: window.DustyPlaneNetwork?.role || 'off', networkMode: window.DustyPlaneNetwork?.networkMode || 'legacy', roomCode: window.DustyPlaneNetwork?.roomCode || null, region: window.DustyPlaneNetwork?.region || '—', iceSource: window.DustyPlaneNetwork?.iceSource || '—' },
+      meshDiagnostics: state.meshDiagnostics,
+      lagMachine: { ...lagCfg, active: !!(lagCfg.enabled && devEnabled()) },
+      summary: {
+        samples: state.samples.length,
+        appRttMin: minOf(state.samples.map(x=>x.appRtt)), appRttMax: maxOf(state.samples.map(x=>x.appRtt)),
+        appRttAvg: avgOf(state.samples.map(x=>x.appRtt)), iceRttMin: minOf(state.samples.map(x=>x.iceRtt)),
+        iceRttMax: maxOf(state.samples.map(x=>x.iceRtt)), iceRttAvg: avgOf(state.samples.map(x=>x.iceRtt)),
+        maxSnapshotAge: maxOf(state.samples.map(x=>x.snapshotAge)), maxFrameTime: maxOf(state.samples.map(x=>x.frameTime)),
+        sequenceGaps: state.snapshotGaps, longTasks: state.longTasks
+      },
+      samples: state.samples, events: state.events,
+      profiler: Object.fromEntries(Object.entries(state.profile).map(([k,v])=>[k,{...v,avg:v.calls?v.total/v.calls:0}]))
+    };
+    const blob = new Blob([JSON.stringify(report, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob); const a = document.createElement('a');
+    a.href = url; a.download = `dustyplane-diagnostics-${new Date().toISOString().replace(/[:.]/g,'-')}.json`;
+    document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 1500);
+  }
+  function minOf(a) { const x=a.filter(Number.isFinite); return x.length?Math.min(...x):null; }
+  function maxOf(a) { const x=a.filter(Number.isFinite); return x.length?Math.max(...x):null; }
+  function avgOf(a) { const x=a.filter(Number.isFinite); return x.length?+(x.reduce((s,v)=>s+v,0)/x.length).toFixed(1):null; }
+  function fmt(v, suffix='') { return v == null || !Number.isFinite(v) ? 'N/A' : `${Math.round(v*10)/10}${suffix}`; }
+  function drawChart() {
+    const c = $('dpdChart'); if (!c) return;
+    const ctx = c.getContext('2d'); if (!ctx) return; const w=c.width,h=c.height;
+    ctx.clearRect(0,0,w,h); ctx.fillStyle='#0b1220'; ctx.fillRect(0,0,w,h);
+    const data = state.samples.length ? state.samples : state.liveSamples;
+    if (data.length < 2) { ctx.fillStyle='#aebbd0'; ctx.font='16px system-ui'; ctx.fillText(isRu()?'Начните запись, чтобы построить график':'Start recording to build the chart',18,34); return; }
+    const vals = data.flatMap(x=>[x.appRtt,x.iceRtt]).filter(Number.isFinite);
+    if (!vals.length) { ctx.fillStyle='#aebbd0'; ctx.font='16px system-ui'; ctx.fillText(isRu()?'Нет RTT — подключите участника':'No RTT — connect a peer',18,34); return; }
+    const max=Math.max(100,...vals)*1.12, left=48, right=w-12, top=12, bottom=h-28;
+    ctx.strokeStyle='#334155';ctx.lineWidth=1;ctx.setLineDash([4,5]);
+    for(let i=0;i<=4;i++){const y=top+(bottom-top)*i/4;ctx.beginPath();ctx.moveTo(left,y);ctx.lineTo(right,y);ctx.stroke();ctx.fillStyle='#aebbd0';ctx.font='11px monospace';ctx.fillText(String(Math.round(max*(1-i/4))),5,y+4)}ctx.setLineDash([]);
+    const draw=(key,color,dash)=>{ctx.strokeStyle=color;ctx.lineWidth=2.5;ctx.setLineDash(dash);ctx.beginPath();let started=false;data.forEach((p,i)=>{const v=p[key];if(!Number.isFinite(v))return;const x=left+(right-left)*i/(data.length-1),y=bottom-(bottom-top)*Math.min(max,v)/max;if(!started){ctx.moveTo(x,y);started=true}else ctx.lineTo(x,y)});ctx.stroke();};
+    draw('appRtt','#4ade80',[]); draw('iceRtt','#60a5fa',[7,5]);
+    ctx.setLineDash([]);ctx.fillStyle='#4ade80';ctx.fillText('App RTT',left, h-8);ctx.fillStyle='#60a5fa';ctx.fillText('ICE RTT',left+85,h-8);
+  }
+  function render() {
+    if (!state.ui) return;
+    $('dpdRtt').textContent = fmt(state.rtt,' ms');
+    $('dpdIce').textContent = fmt(state.iceRtt,' ms');
+    $('dpdFps').textContent = `${state.fps} / ${fmt(state.frameTime,' ms')}`;
+    $('dpdAge').textContent = state.snapshotAge == null ? 'N/A' : `${fmt(state.snapshotAge/1000,' s')} / ${state.snapshotGaps}`;
+    const md = state.meshDiagnostics;
+    $('dpdEventGaps').textContent = md ? String(md.eventGaps) : 'N/A';
+    $('dpdDuplicates').textContent = md ? `${md.duplicates} / ${md.retransmits}` : 'N/A';
+    $('dpdUnacked').textContent = md ? String(md.unackedEvents) : 'N/A';
+    $('dpdRecovery').textContent = md ? `${md.checkpointRequests} / ${md.resyncRequests}` : 'N/A';
+    $('dpdOwners').textContent = md ? String(md.ownershipChanges) : 'N/A';
+    $('dpdCorrections').textContent = md && md.predictionCorrections != null ? String(md.predictionCorrections) : 'N/A';
+    $('dpdQueue').textContent = `${Math.round(state.queue)} B`;
+    $('dpdSim').textContent = lagCfg.enabled && devEnabled() ? `${lagCfg.delay} ± ${lagCfg.jitter} ms` : 'OFF';
+    $('dpdLagState').textContent = `${lagCfg.enabled && devEnabled() ? (isRu()?'ВКЛ':'ON') : (isRu()?'ВЫКЛ':'OFF')} · ${lagCfg.delay}±${lagCfg.jitter} ms · ${lagCfg.loss}% ${isRu()?'потерь':'loss'}`;
+    const profiles = Object.entries(state.profile).sort((a,b)=>b[1].max-a[1].max).slice(0,8);
+    $('dpdProfile').textContent = profiles.length ? profiles.map(([name,p])=>`${name}: avg ${(p.total/p.calls).toFixed(2)} ms | max ${p.max.toFixed(2)} ms | calls ${p.calls} | slow ${p.slow}\n  ${p.location}`).join('\n\n') + `\n\nLong Tasks: ${state.longTasks}` : (isRu()?'Пока нет измерений.':'No measurements yet.');
+    $('dpdEvents').textContent = state.events.slice(-40).map(e=>`${(e.at/1000).toFixed(2)}s  ${e.type}  ${e.detail}`).join('\n') || '—';
+    const peerLines = getConnections().map(conn => {
+      const cs = connState.get(conn);
+      const peerId = String(conn.peer || conn.metadata?.peerId || conn.metadata?.playerId || 'peer').slice(0, 28);
+      const channel = conn.label || 'data';
+      const app = cs?.appRtt == null ? 'N/A' : `${Math.round(cs.appRtt)} ms`;
+      const ice = cs?.iceRtt == null ? 'N/A' : `${Math.round(cs.iceRtt)} ms`;
+      const queued = Math.round(Number(conn.dataChannel?.bufferedAmount || 0) + (cs?.sendQueue || 0) + (cs?.receiveQueue || 0));
+      return `${peerId} | ${channel} | App ${app} | ICE ${ice} | queue ${queued} B`;
+    });
+    $('dpdPeers').textContent = peerLines.join('\n') || (isRu() ? 'Нет активных соединений' : 'No active peer connections');
+    drawChart();
+  }
+
+  function installLongTaskObserver() {
+    if (!('PerformanceObserver' in window)) return;
+    try {
+      const po = new PerformanceObserver(list => {
+        for (const entry of list.getEntries()) {
+          state.longTasks++;
+          profileCall('Browser Long Task', entry.duration, `start ${entry.startTime.toFixed(1)}ms`);
+          if (entry.duration >= 50) noteEvent('long-task', `${entry.duration.toFixed(1)}ms`);
+        }
+      });
+      po.observe({ type: 'longtask', buffered: true });
+    } catch (_) {}
+  }
+  function boot() {
+    createUI();
+    wrapGlobal('upd'); wrapGlobal('draw');
+    installLongTaskObserver();
+    requestAnimationFrame(frameTick);
+    state.timer = setInterval(() => {
+      if (!devEnabled()) { updateVisibility(); return; }
+      wrapGlobal('upd'); wrapGlobal('draw');
+      sample();
+    }, SAMPLE_MS);
+    document.addEventListener('change', e => {
+      if (e.target && e.target.id === 'dpDevCheckbox') updateVisibility();
+    });
+    // Re-scan for connections as soon as PeerJS room objects are created.
+    setInterval(() => { if (devEnabled()) getConnections().forEach(instrumentConnection); }, 500);
+    window.DPDiagnosticsV2 = Object.freeze({ start: startRecording, stop: stopRecording, export: exportRecording, getState: () => ({ recording: state.recording, samples: state.samples.length, lag: { ...lagCfg } }) });
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot, { once: true }); else boot();
+})();
+</script>
+
+<!-- Inlined: DustyPlane-MeshV2.js -->
+<script>
+/* Dusty Plane Multiplayer 2.0 — full-mesh transport foundation.
+ * This module is deliberately separate from the legacy game adapter. It does
+ * not take over the existing NET object until the game-state adapter is tested.
+ * PeerJS is the signaling/DataConnection layer; gameplay state is peer-owned.
+ */
+(function (global) {
+  'use strict';
+  const VERSION = '2.0.0-foundation';
+  const MAX_PLAYERS = 10;
+  const PROTOCOL = 'dp-mesh-v2';
+
+  function hasTurn(servers) {
+    return Array.isArray(servers) && servers.some(entry => {
+      const urls = Array.isArray(entry && (entry.urls || entry.url))
+        ? (entry.urls || entry.url) : [entry && (entry.urls || entry.url)];
+      return urls.some(url => typeof url === 'string' && /^turns?:/i.test(url));
+    });
+  }
+  function createPeerOptions(iceServers) {
+    if (!hasTurn(iceServers)) {
+      throw new Error('Relay-only mode requires at least one configured TURN server.');
+    }
+    return {
+      host: '0.peerjs.com', port: 443, path: '/', secure: true, debug: 1,
+      config: { iceServers: iceServers.map(x => ({ ...x })), iceTransportPolicy: 'relay' }
+    };
+  }
+  function createPeer(peerId, iceServers) {
+    if (typeof global.Peer !== 'function') throw new Error('PeerJS is not loaded.');
+    const options = createPeerOptions(iceServers);
+    return peerId ? new global.Peer(peerId, options) : new global.Peer(options);
+  }
+  function stableHash(value) {
+    let h = 2166136261;
+    for (let i = 0; i < String(value).length; i++) {
+      h ^= String(value).charCodeAt(i);
+      h = Math.imul(h, 16777619);
+    }
+    return h >>> 0;
+  }
+  function compareVersion(a, b) {
+    if (!b) return 1;
+    if (a.clock !== b.clock) return a.clock > b.clock ? 1 : -1;
+    return String(a.owner).localeCompare(String(b.owner));
+  }
+
+  class MeshRoom {
+    constructor(options) {
+      const o = options || {};
+      if (!o.peer) throw new Error('A configured PeerJS instance is required.');
+      this.peer = o.peer;
+      this.isRoomCreator = !!o.isRoomCreator;
+      this.roomPeerId = String(o.roomPeerId || (this.isRoomCreator ? o.peer.id || '' : ''));
+      this.nick = String(o.nick || 'Player').slice(0, 18);
+      this.maxPlayers = Math.max(2, Math.min(MAX_PLAYERS, Number(o.maxPlayers) || MAX_PLAYERS));
+      this.selfId = '';
+      this.roster = new Map();
+      this.connections = new Map();
+      this.listeners = new Map();
+      this.seenEvents = new Set();
+      this.objectVersions = new Map();
+      this.objectStates = new Map();
+      this.objectOwners = new Map();
+      this.ownershipEpochs = new Map();
+      this.coordinatorId = null;
+      this.coordinatorEpoch = 0;
+      this.clock = 0;
+      this.matchEpoch = String(o.matchEpoch || this.roomPeerId || o.peer.id || 'room') + ':1';
+      this.eventSeq = 0;
+      this.lastAppliedSeq = 0;
+      this.eventLog = [];
+      this.eventLogLimit = Math.max(16, Math.min(2048, Number(o.eventLogLimit) || 256));
+      this.retransmitIntervalMs = Math.max(250, Math.min(5000, Number(o.retransmitIntervalMs) || 750));
+      this.retransmitTimer = null;
+      this.pendingEvents = new Map();
+      this.processedOps = new Map();
+      this.acknowledgedByPeer = new Map();
+      this.checkpoints = new Map();
+      this.checkpointHistory = new Map();
+      this.handoffs = new Map();
+      this.handoffPending = new Set();
+      this.metrics = { eventGaps: 0, duplicates: 0, retransmits: 0, checkpointRequests: 0, resyncRequests: 0, ownershipChanges: 0, predictionCorrections: null };
+      this.started = false;
+      this.closed = false;
+      this._onConnection = conn => this._acceptConnection(conn);
+      this._onPeerError = error => this._emit('error', error);
+      this._onPeerClose = () => {
+        this.closed = true; this.started = false;
+        if (this.retransmitTimer) { clearInterval(this.retransmitTimer); this.retransmitTimer = null; }
+        this._emit('roomClosed', { reason: 'peer-closed' });
+      };
+    }
+    on(name, callback) {
+      if (typeof callback !== 'function') return () => {};
+      const set = this.listeners.get(name) || new Set();
+      set.add(callback); this.listeners.set(name, set);
+      return () => set.delete(callback);
+    }
+    _emit(name, payload) {
+      const set = this.listeners.get(name);
+      if (set) for (const fn of [...set]) { try { fn(payload); } catch (e) { console.error('[DP Mesh] listener', e); } }
+    }
+    async start() {
+      if (this.started) return this;
+      if (this.closed) throw new Error('This mesh room has already been closed.');
+      if (!this.isRoomCreator && !this.roomPeerId) throw new Error('roomPeerId is required for a joining player.');
+      if (!this.peer.open) {
+        await new Promise((resolve, reject) => {
+          const timeout = setTimeout(() => { cleanup(); reject(new Error('PeerJS open timeout')); }, 15000);
+          const onOpen = () => { cleanup(); resolve(); };
+          const onError = e => { cleanup(); reject(e instanceof Error ? e : new Error('PeerJS open failed')); };
+          const cleanup = () => { clearTimeout(timeout); this.peer.off?.('open', onOpen); this.peer.off?.('error', onError); };
+          this.peer.on('open', onOpen); this.peer.on('error', onError);
+        });
+      }
+      this.selfId = String(this.peer.id || '');
+      if (!this.selfId) throw new Error('PeerJS did not provide a peer ID.');
+      this.peer.on('connection', this._onConnection);
+      this.peer.on('error', this._onPeerError);
+      this.peer.on('close', this._onPeerClose);
+      this.started = true;
+      this.retransmitTimer = setInterval(() => { if (this.started && !this.closed) this.retransmitUnacked(); }, this.retransmitIntervalMs);
+      global.__dpMeshRoomV2 = this;
+      this.roster.set(this.selfId, { peerId: this.selfId, nick: this.nick });
+      this._refreshAuthority(true);
+      if (this.isRoomCreator) {
+        this.roomPeerId = this.selfId;
+        this._emit('ready', { selfId: this.selfId, roomPeerId: this.roomPeerId, isRoomCreator: true });
+      } else {
+        const conn = this.peer.connect(this.roomPeerId, {
+          label: 'dp-mesh-v2', reliable: true,
+          metadata: { protocol: PROTOCOL, kind: 'join', nick: this.nick }
+        });
+        this._acceptConnection(conn);
+        conn.on('open', () => conn.send({ p: PROTOCOL, t: 'join', nick: this.nick }));
+      }
+      return this;
+    }
+    _acceptConnection(conn) {
+      if (!conn || !conn.peer || this.connections.has(conn.peer)) return;
+      if (conn.metadata && conn.metadata.protocol && conn.metadata.protocol !== PROTOCOL) return;
+      this.connections.set(conn.peer, conn);
+      conn.on('open', () => {
+        if (conn.metadata?.kind !== 'join') {
+          try { conn.send({ p: PROTOCOL, t: 'hello', peerId: this.selfId, nick: this.nick }); } catch (_) {}
+        }
+        this._emit('peerConnection', { peerId: conn.peer, state: 'open', connection: conn });
+        if (this.getCoordinator() === this.selfId && conn.metadata?.kind !== 'join') this._broadcastRoster();
+      });
+      conn.on('data', data => this._handleMessage(conn, data));
+      conn.on('close', () => {
+        this.connections.delete(conn.peer);
+        this._emit('peerConnection', { peerId: conn.peer, state: 'closed' });
+        if (this.roster.delete(conn.peer)) {
+          this._refreshAuthority(true);
+          if (this.getCoordinator() === this.selfId) this._broadcastRoster();
+          this._emit('roster', this._rosterArray());
+        }
+      });
+      conn.on('error', error => this._emit('peerError', { peerId: conn.peer, error }));
+    }
+    _handleMessage(conn, msg) {
+      if (!msg || msg.p !== PROTOCOL || typeof msg.t !== 'string') return;
+      if (msg.t === 'join' && this.getCoordinator() === this.selfId) {
+        if (!this.roster.has(conn.peer) && this.roster.size >= this.maxPlayers) {
+          try { conn.send({ p: PROTOCOL, t: 'reject', reason: 'room-full' }); } catch (_) {}
+          conn.close(); return;
+        }
+        this.roster.set(conn.peer, { peerId: conn.peer, nick: String(msg.nick || 'Player').slice(0, 18) });
+        this._refreshAuthority(true);
+        try { conn.send({ p: PROTOCOL, t: 'welcome', roster: this._rosterArray(), maxPlayers: this.maxPlayers, coordinatorId: this.coordinatorId, coordinatorEpoch: this.coordinatorEpoch, ownershipEpochs: Object.fromEntries(this.ownershipEpochs) }); } catch (_) {}
+        this._broadcastRoster(conn.peer);
+        this._ensureMeshLinks();
+        this._emit('roster', this._rosterArray());
+        return;
+      }
+      if (msg.t === 'welcome' || msg.t === 'roster') {
+        if (msg.t === 'welcome' && Number.isFinite(Number(msg.maxPlayers))) {
+          this.maxPlayers = Math.max(2, Math.min(MAX_PLAYERS, Number(msg.maxPlayers)));
+        }
+        const bootstrapWelcome = msg.t === 'welcome' && conn.peer === this.roomPeerId;
+        if ((!bootstrapWelcome && conn.peer !== msg.coordinatorId) || !this._setRoster(msg.roster, msg)) return;
+        this._ensureMeshLinks();
+        this._emit('roster', this._rosterArray());
+        if (msg.t === 'welcome') {
+          this._emit('ready', { selfId: this.selfId, roomPeerId: this.roomPeerId, isRoomCreator: false });
+          if (this.getCoordinator() === this.selfId) this._broadcastRoster();
+        }
+        return;
+      }
+      if (msg.t === 'reject') { this._emit('rejected', msg.reason || 'rejected'); return; }
+      if (msg.t === 'hello') {
+        this._emit('peerHello', { peerId: conn.peer, nick: msg.nick || 'Player' });
+        return;
+      }
+      if (msg.t === 'leave') {
+        if (this.roster.delete(conn.peer)) {
+          this._refreshAuthority(true);
+          if (this.getCoordinator() === this.selfId) this._broadcastRoster();
+          this._emit('roster', this._rosterArray());
+        }
+        return;
+      }
+      if (msg.t === 'event') {
+        if (msg.event && Number.isInteger(Number(msg.event.eventSeq))) {
+          this._receiveSequencedEvent(conn, msg.event);
+          return;
+        }
+        if (!conn || !conn.peer || !this.roster.has(conn.peer) || !msg.event || !msg.event.id || msg.event.owner !== conn.peer) return;
+        if (this.seenEvents.has(msg.event.id)) { this.metrics.duplicates++; return; }
+        this.seenEvents.add(msg.event.id); this.clock = Math.max(this.clock, Number(msg.event.clock) || 0) + 1;
+        this._emit('event', msg.event); return;
+      }
+      if (msg.t === 'command') { this._acceptCommand(conn, msg); return; }
+      if (msg.t === 'command-result') {
+        if (conn.peer === this.getObjectOwner('aircraft')) this._emit('eventStatus', msg.result || msg);
+        return;
+      }
+      if (msg.t === 'event-ack') {
+        if (conn.peer) this.acknowledgeEvents(msg.matchEpoch, msg.throughSeq, conn.peer);
+        return;
+      }
+      if (msg.t === 'event-request') { this._serveEventRequest(conn, msg); return; }
+      if (msg.t === 'event-replay') {
+        if (Array.isArray(msg.events)) for (const event of msg.events) this._receiveSequencedEvent(conn, event);
+        return;
+      }
+      if (msg.t === 'event-resync-required') {
+        if (conn.peer !== this.getObjectOwner('aircraft')) return;
+        this._emit('eventResyncRequired', { matchEpoch: msg.matchEpoch, fromSeq: msg.fromSeq, oldestAvailable: msg.oldestAvailable });
+        return;
+      }
+      if (msg.t === 'checkpoint' || msg.t === 'checkpoint-response') {
+        this._receiveCheckpoint(conn, msg);
+        return;
+      }
+      if (msg.t === 'checkpoint-request') { this._handleCheckpointRequest(conn, msg); return; }
+      if (msg.t === 'checkpoint-missing') {
+        if (conn.peer === this.getObjectOwner(msg.objectId)) this._emit('checkpointMissing', { objectId: msg.objectId, peerId: conn.peer });
+        return;
+      }
+      if (msg.t === 'handoff-start') { this._handleHandoffStart(conn, msg); return; }
+      if (msg.t === 'handoff-summary') { this._handleHandoffSummary(conn, msg); return; }
+      if (msg.t === 'handoff-proposal') { this._handleHandoffProposal(conn, msg); return; }
+      if (msg.t === 'handoff-ack') { this._handleHandoffAck(conn, msg); return; }
+      if (msg.t === 'handoff-nack') { this._handleHandoffNack(conn, msg); return; }
+      if (msg.t === 'handoff-commit') { this._handleHandoffCommit(conn, msg); return; }
+      if (msg.t === 'handoff-blocked') {
+        if (conn.peer !== this.getObjectOwner(msg.objectId)) return;
+        this._emit('ownershipHandoffBlocked', { objectId: msg.objectId, reason: msg.reason || 'peer-blocked', peerId: conn.peer });
+        return;
+      }
+      if (msg.t === 'player-state') {
+        if (msg.owner !== conn.peer) return;
+        this._emit('playerState', { peerId: conn.peer, state: msg.state, clock: msg.clock }); return;
+      }
+      if (msg.t === 'object-state') {
+        const owner = this.getObjectOwner(msg.objectId);
+        const ownershipEpoch = this.getOwnershipEpoch(msg.objectId);
+        if (owner !== conn.peer || msg.owner !== conn.peer || Number(msg.ownershipEpoch) !== ownershipEpoch) return;
+        const incoming = { clock: Number(msg.clock) || 0, owner: conn.peer, ownershipEpoch };
+        const previous = this.objectVersions.get(msg.objectId);
+        if (compareVersion(incoming, previous) <= 0) return;
+        this.objectVersions.set(msg.objectId, incoming);
+        this.objectStates.set(msg.objectId, msg.state);
+        this._emit('objectState', { objectId: msg.objectId, state: msg.state, owner, version: incoming });
+      }
+    }
+    _rosterArray() { return [...this.roster.values()].sort((a,b) => a.peerId.localeCompare(b.peerId)); }
+    _setRoster(items, metadata) {
+      if (!Array.isArray(items)) return false;
+      const next = new Map();
+      for (const item of items.slice(0, this.maxPlayers)) {
+        if (item && item.peerId) next.set(String(item.peerId), { peerId: String(item.peerId), nick: String(item.nick || 'Player').slice(0, 18) });
+      }
+      if (!next.has(this.selfId)) next.set(this.selfId, { peerId: this.selfId, nick: this.nick });
+      const announcedCoordinator = String(metadata && metadata.coordinatorId || '');
+      const sortedIds = [...next.keys()].sort((a, b) => a.localeCompare(b));
+      const expectedCoordinator = this.roomPeerId && next.has(this.roomPeerId)
+        ? this.roomPeerId : (sortedIds[0] || null);
+      const incomingEpoch = Number(metadata && metadata.coordinatorEpoch) || 0;
+      if (announcedCoordinator !== expectedCoordinator || incomingEpoch < this.coordinatorEpoch) return false;
+      if (incomingEpoch === this.coordinatorEpoch && this.coordinatorId && announcedCoordinator !== this.coordinatorId) return false;
+      const changed = next.size !== this.roster.size || [...next.keys()].some(id => !this.roster.has(id));
+      this.roster = next;
+      this._refreshAuthority(changed);
+      this.coordinatorEpoch = Math.max(this.coordinatorEpoch, incomingEpoch);
+      const incomingOwnership = metadata && metadata.ownershipEpochs;
+      if (incomingOwnership && typeof incomingOwnership === 'object') {
+        for (const [id, epoch] of Object.entries(incomingOwnership)) {
+          if (Number.isFinite(Number(epoch))) this.ownershipEpochs.set(id, Math.max(this.getOwnershipEpoch(id), Number(epoch)));
+        }
+      }
+      return true;
+    }
+    _refreshAuthority(membershipChanged) {
+      const ids = this._rosterArray().map(item => item.peerId);
+      const nextCoordinator = this.roomPeerId && ids.includes(this.roomPeerId)
+        ? this.roomPeerId : (ids[0] || null);
+      if (membershipChanged || nextCoordinator !== this.coordinatorId) this.coordinatorEpoch += 1;
+      this.coordinatorId = nextCoordinator;
+      for (const objectId of new Set([...this.objectOwners.keys(), 'aircraft'])) {
+        const nextOwner = this._selectObjectOwner(objectId);
+        const previousOwner = this.objectOwners.get(objectId);
+        if (previousOwner !== nextOwner) {
+          if (previousOwner && nextOwner) this.metrics.ownershipChanges++;
+          const previousEpoch = this.getOwnershipEpoch(objectId);
+          this.objectOwners.set(objectId, nextOwner);
+          const nextEpoch = previousEpoch + 1;
+          this.ownershipEpochs.set(objectId, nextEpoch);
+          if (previousOwner && nextOwner && (this.eventSeq > 0 || this.checkpoints.has(objectId))) {
+            this.handoffPending.add(objectId);
+            this._emit('ownershipHandoffRequired', { objectId, previousOwner, owner: nextOwner, ownershipEpoch: nextEpoch });
+          }
+        }
+      }
+    }
+    _broadcastRoster(exceptPeerId) {
+      if (this.getCoordinator() !== this.selfId) return;
+      const packet = { p: PROTOCOL, t: 'roster', roster: this._rosterArray(), coordinatorId: this.coordinatorId, coordinatorEpoch: this.coordinatorEpoch, ownershipEpochs: Object.fromEntries(this.ownershipEpochs) };
+      for (const [id, conn] of this.connections) if (id !== exceptPeerId && conn.open) { try { conn.send(packet); } catch (_) {} }
+    }
+    _ensureMeshLinks() {
+      for (const item of this.roster.values()) {
+        const remote = item.peerId;
+        if (remote === this.selfId || this.connections.has(remote)) continue;
+        // Exactly one side initiates each pair, preventing duplicate DataConnections.
+        if (this.selfId.localeCompare(remote) < 0) {
+          const conn = this.peer.connect(remote, {
+            label: 'dp-mesh-v2', reliable: true,
+            metadata: { protocol: PROTOCOL, kind: 'mesh', nick: this.nick }
+          });
+          this._acceptConnection(conn);
+        }
+      }
+    }
+    getConnections() { return [...this.connections.values()].filter(c => c && c.open); }
+    getRoster() { return this._rosterArray(); }
+    getCoordinator() { return this.coordinatorId; }
+    getCoordinatorEpoch() { return this.coordinatorEpoch; }
+    getOwnershipEpoch(objectId) { return this.ownershipEpochs.get(String(objectId)) || 0; }
+    isObjectHandoffPending(objectId) { return this.handoffPending.has(String(objectId)); }
+    _selectObjectOwner(objectId) {
+      const ids = this._rosterArray().map(x => x.peerId);
+      if (!ids.length) return null;
+      const coordinatorId = this.getCoordinator();
+      const coordinatorIndex = ids.indexOf(coordinatorId);
+      if (ids.length === 1 || coordinatorIndex < 0) return ids[stableHash(objectId) % ids.length];
+      const offset = 1 + (stableHash(objectId) % (ids.length - 1));
+      return ids[(coordinatorIndex + offset) % ids.length];
+    }
+    getObjectOwner(objectId) {
+      const id = String(objectId);
+      const owner = this._selectObjectOwner(id);
+      if (!this.objectOwners.has(id)) {
+        this.objectOwners.set(id, owner);
+        this.ownershipEpochs.set(id, Math.max(1, this.getOwnershipEpoch(id)));
+      }
+      return owner;
+    }
+    _sendToPeer(peerId, packet) {
+      const conn = this.connections.get(String(peerId));
+      if (!conn || !conn.open) return false;
+      try { conn.send({ p: PROTOCOL, ...packet }); return true; } catch (_) { return false; }
+    }
+    _rememberEvent(event) {
+      this.eventLog.push(event);
+      if (this.eventLog.length > this.eventLogLimit) this.eventLog.splice(0, this.eventLog.length - this.eventLogLimit);
+    }
+    _rememberOperation(opId, event) {
+      const key = String(opId || '');
+      if (!key) return;
+      this.processedOps.set(key, event);
+      while (this.processedOps.size > 1024) this.processedOps.delete(this.processedOps.keys().next().value);
+    }
+    _applySequencedEvent(event) {
+      this.lastAppliedSeq = event.eventSeq;
+      this.clock = Math.max(this.clock, Number(event.eventSeq) || 0);
+      if (event.opId) this._rememberOperation(event.opId, event);
+      this._emit('event', event);
+    }
+    _sendEventAck(ownerId) {
+      if (ownerId && ownerId !== this.selfId) {
+        this._sendToPeer(ownerId, { t: 'event-ack', matchEpoch: this.matchEpoch, throughSeq: this.lastAppliedSeq });
+      }
+    }
+    _receiveSequencedEvent(conn, event) {
+      if (!event || event.matchEpoch !== this.matchEpoch) return false;
+      const expectedOwner = this.getObjectOwner('aircraft');
+      if (!this.roster.has(conn.peer) || event.owner !== conn.peer || event.owner !== expectedOwner || Number(event.ownershipEpoch) !== this.getOwnershipEpoch('aircraft')) return false;
+      const seq = Number(event.eventSeq);
+      if (!Number.isInteger(seq) || seq < 1) return false;
+      if (seq <= this.lastAppliedSeq) { this.metrics.duplicates++; this._sendEventAck(event.owner); return false; }
+      if (seq > this.lastAppliedSeq + 1) {
+        if (this.pendingEvents.has(seq)) { this.metrics.duplicates++; return false; }
+        this.pendingEvents.set(seq, event);
+        this.metrics.eventGaps++;
+        this._emit('eventGap', { matchEpoch: this.matchEpoch, expectedSeq: this.lastAppliedSeq + 1, receivedSeq: seq });
+        this.requestEvents(this.matchEpoch, this.lastAppliedSeq + 1);
+        return false;
+      }
+      this._applySequencedEvent(event);
+      while (this.pendingEvents.has(this.lastAppliedSeq + 1)) {
+        const next = this.pendingEvents.get(this.lastAppliedSeq + 1);
+        this.pendingEvents.delete(this.lastAppliedSeq + 1);
+        this._applySequencedEvent(next);
+      }
+      this._sendEventAck(event.owner);
+      return true;
+    }
+    _commitCommand(name, payload, opId) {
+      const key = String(opId || '');
+      if (!key) return { accepted: false, reason: 'opId-required' };
+      if (this.processedOps.has(key)) return { accepted: true, opId: key, event: this.processedOps.get(key), duplicate: true };
+      if (this.getObjectOwner('aircraft') !== this.selfId) return { accepted: false, opId: key, reason: 'not-aircraft-owner' };
+      if (this.isObjectHandoffPending('aircraft')) return { accepted: false, opId: key, reason: 'aircraft-handoff-pending' };
+      const event = {
+        eventId: `${this.matchEpoch}:${this.eventSeq + 1}`, eventSeq: ++this.eventSeq,
+        matchEpoch: this.matchEpoch, ownershipEpoch: this.getOwnershipEpoch('aircraft'),
+        owner: this.selfId, opId: key, name: String(name || 'action'), payload,
+        at: Date.now()
+      };
+      this._rememberOperation(key, event);
+      this._rememberEvent(event);
+      this._applySequencedEvent(event);
+      const packet = { p: PROTOCOL, t: 'event', event };
+      for (const conn of this.getConnections()) { try { conn.send(packet); } catch (_) {} }
+      return { accepted: true, opId: key, event };
+    }
+    _acceptCommand(conn, msg) {
+      if (!conn || !conn.peer || !this.roster.has(conn.peer) || this.getObjectOwner('aircraft') !== this.selfId) return;
+      if (msg.matchEpoch !== this.matchEpoch || Number(msg.ownershipEpoch) !== this.getOwnershipEpoch('aircraft')) return;
+      const result = this._commitCommand(msg.name, msg.payload, msg.opId);
+      this._sendToPeer(conn.peer, { t: 'command-result', result });
+    }
+    submitCommand(name, payload, opId) {
+      const key = String(opId || '');
+      if (!key) return { accepted: false, reason: 'opId-required' };
+      if (this.processedOps.has(key)) return { accepted: true, opId: key, event: this.processedOps.get(key), duplicate: true };
+      const owner = this.getObjectOwner('aircraft');
+      if (owner === this.selfId) return this._commitCommand(name, payload, key);
+      const sent = this._sendToPeer(owner, { t: 'command', name: String(name || 'action'), payload, opId: key, matchEpoch: this.matchEpoch, ownershipEpoch: this.getOwnershipEpoch('aircraft') });
+      return sent ? { accepted: false, pending: true, opId: key } : { accepted: false, opId: key, reason: 'aircraft-owner-unreachable' };
+    }
+    acknowledgeEvents(matchEpoch, throughSeq, peerId) {
+      if (String(matchEpoch) !== this.matchEpoch) return false;
+      const seq = Number(throughSeq);
+      if (!Number.isInteger(seq) || seq < 0 || seq > this.eventSeq) return false;
+      const id = String(peerId || this.selfId);
+      if (id !== this.selfId && !this.roster.has(id)) return false;
+      const previous = this.acknowledgedByPeer.get(id) || 0;
+      if (seq < previous) return false;
+      this.acknowledgedByPeer.set(id, seq);
+      this._emit('eventStatus', { peerId: id, acknowledgedSeq: seq });
+      return true;
+    }
+    getAcknowledgedSeq(peerId) { return this.acknowledgedByPeer.get(String(peerId)) || 0; }
+    retransmitUnacked() {
+      let sent = 0;
+      for (const conn of this.getConnections()) {
+        const ack = this.getAcknowledgedSeq(conn.peer);
+        const oldestAvailable = this.eventLog.length ? this.eventLog[0].eventSeq : this.eventSeq + 1;
+        if (ack + 1 < oldestAvailable) {
+          this._sendToPeer(conn.peer, { t: 'event-resync-required', matchEpoch: this.matchEpoch, fromSeq: ack + 1, oldestAvailable });
+          this._emit('eventResyncRequired', { matchEpoch: this.matchEpoch, fromSeq: ack + 1, oldestAvailable, peerId: conn.peer });
+          continue;
+        }
+        const events = this.eventLog.filter(event => event.eventSeq > ack);
+        if (!events.length) continue;
+        try { conn.send({ p: PROTOCOL, t: 'event-replay', matchEpoch: this.matchEpoch, events }); sent += events.length; this.metrics.retransmits += events.length; } catch (_) {}
+      }
+      return sent;
+    }
+    requestEvents(matchEpoch, fromSeq) {
+      if (String(matchEpoch) !== this.matchEpoch) return false;
+      this.metrics.resyncRequests++;
+      const owner = this.getObjectOwner('aircraft');
+      const seq = Number(fromSeq);
+      if (!Number.isInteger(seq) || seq < 1) return false;
+      if (owner === this.selfId) {
+        this._serveEventRequest({ peer: this.selfId }, { matchEpoch: this.matchEpoch, fromSeq: seq });
+        return true;
+      }
+      return this._sendToPeer(owner, { t: 'event-request', matchEpoch: this.matchEpoch, fromSeq: seq });
+    }
+    _serveEventRequest(conn, msg) {
+      if (this.getObjectOwner('aircraft') !== this.selfId || msg.matchEpoch !== this.matchEpoch) return;
+      const fromSeq = Number(msg.fromSeq);
+      if ((conn.peer !== this.selfId && !this.roster.has(conn.peer)) || !Number.isInteger(fromSeq) || fromSeq < 1) return;
+      const oldestAvailable = this.eventLog.length ? this.eventLog[0].eventSeq : this.eventSeq + 1;
+      if (fromSeq < oldestAvailable) {
+        if (conn.peer !== this.selfId) this._sendToPeer(conn.peer, { t: 'event-resync-required', matchEpoch: this.matchEpoch, fromSeq, oldestAvailable });
+        this._emit('eventResyncRequired', { matchEpoch: this.matchEpoch, fromSeq, oldestAvailable, peerId: conn.peer });
+        return;
+      }
+      const events = this.eventLog.filter(event => event.eventSeq >= fromSeq);
+      if (conn.peer !== this.selfId && events.length) this._sendToPeer(conn.peer, { t: 'event-replay', matchEpoch: this.matchEpoch, events });
+    }
+    _checkpointKey(checkpoint) {
+      return `${checkpoint.matchEpoch}|${checkpoint.aircraftRevision}|${checkpoint.eventSeq}`;
+    }
+    _storeCheckpoint(objectId, checkpoint) {
+      const id = String(objectId);
+      const history = this.checkpointHistory.get(id) || [];
+      const key = this._checkpointKey(checkpoint);
+      const existingIndex = history.findIndex(item => this._checkpointKey(item) === key);
+      if (existingIndex >= 0 && JSON.stringify(history[existingIndex].state) !== JSON.stringify(checkpoint.state)) {
+        this._emit('checkpointConflict', { objectId: id, checkpointKey: key });
+        return false;
+      }
+      if (existingIndex >= 0) history[existingIndex] = checkpoint;
+      else history.push(checkpoint);
+      history.sort((a, b) => a.aircraftRevision - b.aircraftRevision || a.eventSeq - b.eventSeq);
+      if (history.length > 16) history.splice(0, history.length - 16);
+      this.checkpointHistory.set(id, history);
+      const latest = history[history.length - 1];
+      if (latest) this.checkpoints.set(id, latest);
+      return checkpoint;
+    }
+    publishCheckpoint(objectId, checkpoint) {
+      const id = String(objectId);
+      if (this.getObjectOwner(id) !== this.selfId || !checkpoint || typeof checkpoint !== 'object') return false;
+      if (checkpoint.matchEpoch !== this.matchEpoch || Number(checkpoint.ownershipEpoch) !== this.getOwnershipEpoch(id)) return false;
+      const revision = Number(checkpoint.aircraftRevision);
+      const eventSeq = Number(checkpoint.eventSeq);
+      if (!Number.isInteger(revision) || revision < 0 || !Number.isInteger(eventSeq) || eventSeq < 0 || !checkpoint.state || typeof checkpoint.state !== 'object') return false;
+      let state;
+      try { state = JSON.parse(JSON.stringify(checkpoint.state)); } catch (_) { return false; }
+      const latest = this.getLatestCheckpoint(id);
+      if (latest && (revision < latest.aircraftRevision || eventSeq < latest.eventSeq)) return false;
+      const stored = { objectId: id, matchEpoch: this.matchEpoch, ownershipEpoch: this.getOwnershipEpoch(id), aircraftRevision: revision, eventSeq, state };
+      if (!this._storeCheckpoint(id, stored)) return false;
+      this.eventSeq = Math.max(this.eventSeq, eventSeq);
+      this.lastAppliedSeq = Math.max(this.lastAppliedSeq, eventSeq);
+      const packet = { p: PROTOCOL, t: 'checkpoint', objectId: id, checkpoint: stored };
+      for (const conn of this.getConnections()) { try { conn.send(packet); } catch (_) {} }
+      return JSON.parse(JSON.stringify(stored));
+    }
+    _receiveCheckpoint(conn, msg) {
+      const cp = msg.checkpoint;
+      if (!conn || !this.roster.has(conn.peer) || this.getObjectOwner(msg.objectId) !== conn.peer) return false;
+      if (!cp || cp.matchEpoch !== this.matchEpoch || Number(cp.ownershipEpoch) !== this.getOwnershipEpoch(msg.objectId)) return false;
+      const revision = Number(cp.aircraftRevision), eventSeq = Number(cp.eventSeq);
+      if (!Number.isInteger(revision) || revision < 0 || !Number.isInteger(eventSeq) || eventSeq < 0 || !cp.state || typeof cp.state !== 'object') return false;
+      let state;
+      try { state = JSON.parse(JSON.stringify(cp.state)); } catch (_) { return false; }
+      const stored = this._storeCheckpoint(String(msg.objectId), { objectId: String(msg.objectId), matchEpoch: this.matchEpoch, ownershipEpoch: Number(cp.ownershipEpoch), aircraftRevision: revision, eventSeq, state });
+      if (!stored) return false;
+      if (eventSeq >= this.lastAppliedSeq) this._applyCheckpointSequence(stored, true);
+      this._emit('checkpoint', this.getLatestCheckpoint(msg.objectId));
+      return true;
+    }
+    requestCheckpoint(objectId) {
+      this.metrics.checkpointRequests++;
+      const id = String(objectId || 'aircraft');
+      const owner = this.getObjectOwner(id);
+      if (!owner) return false;
+      if (owner === this.selfId) {
+        const checkpoint = this.getLatestCheckpoint(id);
+        if (checkpoint) this._emit('checkpoint', checkpoint);
+        else this._emit('checkpointMissing', { objectId: id, peerId: this.selfId });
+        return checkpoint || false;
+      }
+      return this._sendToPeer(owner, { t: 'checkpoint-request', objectId: id, matchEpoch: this.matchEpoch, ownershipEpoch: this.getOwnershipEpoch(id) });
+    }
+    _handleCheckpointRequest(conn, msg) {
+      const id = String(msg.objectId || 'aircraft');
+      if (!conn || !conn.peer || !this.roster.has(conn.peer) || this.getObjectOwner(id) !== this.selfId || msg.matchEpoch !== this.matchEpoch || Number(msg.ownershipEpoch) !== this.getOwnershipEpoch(id)) return;
+      const checkpoint = this.getLatestCheckpoint(id);
+      if (checkpoint) this._sendToPeer(conn.peer, { t: 'checkpoint-response', objectId: id, checkpoint });
+      else this._sendToPeer(conn.peer, { t: 'checkpoint-missing', objectId: id, matchEpoch: this.matchEpoch });
+    }
+    getLatestCheckpoint(objectId) {
+      const checkpoint = this.checkpoints.get(String(objectId));
+      return checkpoint ? JSON.parse(JSON.stringify(checkpoint)) : null;
+    }
+    getDiagnostics() {
+      const connections = this.getConnections();
+      let queueBytes = 0, unackedEvents = 0;
+      for (const conn of connections) {
+        queueBytes += Math.max(0, Number(conn.dataChannel && conn.dataChannel.bufferedAmount) || 0);
+        const ack = this.getAcknowledgedSeq(conn.peer);
+        unackedEvents += this.eventLog.filter(event => event.eventSeq > ack).length;
+      }
+      return {
+        peers: Math.max(0, this.roster.size - 1), connections: connections.length, queueBytes,
+        coordinatorId: this.getCoordinator(), aircraftOwner: this.getObjectOwner('aircraft'),
+        ownershipEpoch: this.getOwnershipEpoch('aircraft'), eventSeq: this.eventSeq,
+        lastAppliedSeq: this.lastAppliedSeq, pendingEvents: this.pendingEvents.size,
+        eventGaps: this.metrics.eventGaps, duplicates: this.metrics.duplicates,
+        retransmits: this.metrics.retransmits, unackedEvents,
+        checkpointRequests: this.metrics.checkpointRequests, resyncRequests: this.metrics.resyncRequests,
+        ownershipChanges: this.metrics.ownershipChanges, predictionCorrections: this.metrics.predictionCorrections
+      };
+    }
+    _checkpointHistoryKeys(objectId) {
+      return (this.checkpointHistory.get(String(objectId)) || []).map(cp => this._checkpointKey(cp));
+    }
+    _handoffPeers() { return this._rosterArray().map(item => item.peerId).filter(id => id !== this.selfId); }
+    _handoffBlocked(objectId, reason, peerId) {
+      this.handoffPending.add(String(objectId));
+      const handoff = this.handoffs.get(String(objectId));
+      if (handoff) handoff.stage = 'blocked';
+      this._emit('ownershipHandoffBlocked', { objectId: String(objectId), reason, peerId: peerId || null });
+      for (const id of this._handoffPeers()) this._sendToPeer(id, { t: 'handoff-blocked', objectId: String(objectId), reason });
+    }
+    beginOwnershipHandoff(objectId) {
+      const id = String(objectId);
+      if (this.getObjectOwner(id) !== this.selfId) return false;
+      this.handoffPending.add(id);
+      const history = this.checkpointHistory.get(id) || [];
+      if (!history.length) { this._handoffBlocked(id, 'checkpoint-missing'); return false; }
+      const peers = this._handoffPeers();
+      if (peers.some(peerId => !this.connections.get(peerId)?.open)) { this._handoffBlocked(id, 'peer-unreachable'); return false; }
+      const handoff = {
+        objectId: id, matchEpoch: this.matchEpoch, ownershipEpoch: this.getOwnershipEpoch(id),
+        peers, summaries: new Map([[this.selfId, this._checkpointHistoryKeys(id)]]),
+        acknowledgements: new Set([this.selfId]), stage: 'collecting', checkpoint: null
+      };
+      this.handoffs.set(id, handoff);
+      if (!peers.length) {
+        const checkpoint = history[history.length - 1];
+        this._commitOwnershipHandoff(handoff, checkpoint);
+        return true;
+      }
+      for (const peerId of peers) this._sendToPeer(peerId, { t: 'handoff-start', objectId: id, matchEpoch: this.matchEpoch, ownershipEpoch: handoff.ownershipEpoch });
+      return true;
+    }
+    _handleHandoffStart(conn, msg) {
+      if (!conn || msg.matchEpoch !== this.matchEpoch || Number(msg.ownershipEpoch) !== this.getOwnershipEpoch(msg.objectId) || conn.peer !== this.getObjectOwner(msg.objectId)) return;
+      this._sendToPeer(conn.peer, { t: 'handoff-summary', objectId: String(msg.objectId), matchEpoch: this.matchEpoch, ownershipEpoch: this.getOwnershipEpoch(msg.objectId), checkpointKeys: this._checkpointHistoryKeys(msg.objectId) });
+    }
+    _handleHandoffSummary(conn, msg) {
+      const id = String(msg.objectId);
+      const handoff = this.handoffs.get(id);
+      if (!handoff || handoff.stage !== 'collecting' || this.getObjectOwner(id) !== this.selfId || msg.matchEpoch !== this.matchEpoch || Number(msg.ownershipEpoch) !== handoff.ownershipEpoch || !handoff.peers.includes(conn.peer)) return;
+      handoff.summaries.set(conn.peer, Array.isArray(msg.checkpointKeys) ? msg.checkpointKeys : []);
+      if (handoff.peers.every(peerId => handoff.summaries.has(peerId))) this._proposeCommonCheckpoint(handoff);
+    }
+    _proposeCommonCheckpoint(handoff) {
+      const common = (this.checkpointHistory.get(handoff.objectId) || []).filter(cp => handoff.peers.every(peerId => (handoff.summaries.get(peerId) || []).includes(this._checkpointKey(cp))));
+      if (!common.length) { this._handoffBlocked(handoff.objectId, 'no-common-checkpoint'); return; }
+      const checkpoint = common[common.length - 1];
+      handoff.checkpoint = checkpoint;
+      handoff.stage = 'awaiting-acks';
+      const packet = { t: 'handoff-proposal', objectId: handoff.objectId, matchEpoch: this.matchEpoch, ownershipEpoch: handoff.ownershipEpoch, checkpoint };
+      for (const peerId of handoff.peers) this._sendToPeer(peerId, packet);
+      if (handoff.acknowledgements.size === handoff.peers.length + 1) this._commitOwnershipHandoff(handoff, checkpoint);
+    }
+    _handleHandoffProposal(conn, msg) {
+      const id = String(msg.objectId);
+      if (conn.peer !== this.getObjectOwner(id) || msg.matchEpoch !== this.matchEpoch || Number(msg.ownershipEpoch) !== this.getOwnershipEpoch(id)) return;
+      const proposed = msg.checkpoint;
+      const key = proposed && this._checkpointKey(proposed);
+      const local = (this.checkpointHistory.get(id) || []).find(cp => this._checkpointKey(cp) === key && JSON.stringify(cp.state) === JSON.stringify(proposed.state));
+      if (!local) {
+        this._sendToPeer(conn.peer, { t: 'handoff-nack', objectId: id, matchEpoch: this.matchEpoch, ownershipEpoch: this.getOwnershipEpoch(id), reason: 'checkpoint-not-identical', checkpointKey: key });
+        this._emit('ownershipHandoffBlocked', { objectId: id, reason: 'checkpoint-not-identical', peerId: conn.peer });
+        return;
+      }
+      this._sendToPeer(conn.peer, { t: 'handoff-ack', objectId: id, matchEpoch: this.matchEpoch, ownershipEpoch: this.getOwnershipEpoch(id), checkpointKey: key });
+    }
+    _handleHandoffAck(conn, msg) {
+      const id = String(msg.objectId);
+      const handoff = this.handoffs.get(id);
+      if (!handoff || handoff.stage !== 'awaiting-acks' || !handoff.peers.includes(conn.peer) || msg.matchEpoch !== this.matchEpoch || Number(msg.ownershipEpoch) !== handoff.ownershipEpoch || msg.checkpointKey !== this._checkpointKey(handoff.checkpoint)) return;
+      handoff.acknowledgements.add(conn.peer);
+      if (handoff.acknowledgements.size === handoff.peers.length + 1) this._commitOwnershipHandoff(handoff, handoff.checkpoint);
+    }
+    _handleHandoffNack(conn, msg) {
+      const handoff = this.handoffs.get(String(msg.objectId));
+      if (!handoff || !handoff.peers.includes(conn.peer)) return;
+      this._handoffBlocked(handoff.objectId, msg.reason || 'checkpoint-not-identical', conn.peer);
+    }
+    _applyCheckpointSequence(checkpoint, keepPendingAfter) {
+      this.eventSeq = Number(checkpoint.eventSeq) || 0;
+      this.lastAppliedSeq = Number(checkpoint.eventSeq) || 0;
+      this.eventLog = this.eventLog.filter(event => event.matchEpoch === checkpoint.matchEpoch && event.eventSeq <= this.eventSeq);
+      for (const seq of [...this.pendingEvents.keys()]) if (seq <= this.eventSeq || !keepPendingAfter) this.pendingEvents.delete(seq);
+      for (const [opId, event] of this.processedOps) if (event.matchEpoch === checkpoint.matchEpoch && event.eventSeq > this.eventSeq) this.processedOps.delete(opId);
+      for (const [peerId, ack] of this.acknowledgedByPeer) if (ack > this.eventSeq) this.acknowledgedByPeer.set(peerId, this.eventSeq);
+    }
+    _commitOwnershipHandoff(handoff, checkpoint) {
+      const committed = { ...checkpoint, ownershipEpoch: handoff.ownershipEpoch };
+      const retained = (this.checkpointHistory.get(handoff.objectId) || []).filter(cp => cp.aircraftRevision <= committed.aircraftRevision && cp.eventSeq <= committed.eventSeq);
+      this.checkpointHistory.set(handoff.objectId, retained);
+      this._storeCheckpoint(handoff.objectId, committed);
+      this._applyCheckpointSequence(committed);
+      handoff.stage = 'committed';
+      this.handoffPending.delete(handoff.objectId);
+      const payload = { objectId: handoff.objectId, owner: this.selfId, ownershipEpoch: handoff.ownershipEpoch, checkpoint: this.getLatestCheckpoint(handoff.objectId) };
+      for (const peerId of handoff.peers) this._sendToPeer(peerId, { t: 'handoff-commit', ...payload, matchEpoch: this.matchEpoch });
+      this._emit('ownershipChanged', payload);
+    }
+    _handleHandoffCommit(conn, msg) {
+      const id = String(msg.objectId);
+      if (conn.peer !== this.getObjectOwner(id) || msg.matchEpoch !== this.matchEpoch || Number(msg.ownershipEpoch) !== this.getOwnershipEpoch(id)) return;
+      const proposed = msg.checkpoint;
+      const key = proposed && this._checkpointKey(proposed);
+      const local = (this.checkpointHistory.get(id) || []).find(cp => this._checkpointKey(cp) === key && JSON.stringify(cp.state) === JSON.stringify(proposed.state));
+      if (!local) { this._handoffBlocked(id, 'checkpoint-not-identical', conn.peer); return; }
+      const committed = { ...local, ownershipEpoch: Number(msg.ownershipEpoch) };
+      const retained = (this.checkpointHistory.get(id) || []).filter(cp => cp.aircraftRevision <= committed.aircraftRevision && cp.eventSeq <= committed.eventSeq);
+      this.checkpointHistory.set(id, retained);
+      this._storeCheckpoint(id, committed);
+      this._applyCheckpointSequence(committed);
+      this.handoffPending.delete(id);
+      this._emit('ownershipChanged', { objectId: id, owner: conn.peer, ownershipEpoch: Number(msg.ownershipEpoch), checkpoint: this.getLatestCheckpoint(id) });
+    }
+    broadcastPlayerState(state) {
+      const packet = { p: PROTOCOL, t: 'player-state', owner: this.selfId, clock: ++this.clock, state };
+      for (const conn of this.getConnections()) { try { conn.send(packet); } catch (_) {} }
+    }
+    emitEvent(name, payload) {
+      const event = { id: `${this.selfId}:${++this.clock}`, name: String(name), payload, owner: this.selfId, clock: this.clock, at: Date.now() };
+      this.seenEvents.add(event.id); this._emit('event', event);
+      const packet = { p: PROTOCOL, t: 'event', event };
+      for (const conn of this.getConnections()) { try { conn.send(packet); } catch (_) {} }
+      return event.id;
+    }
+    setObjectState(objectId, state) {
+      const id = String(objectId);
+      if (this.getObjectOwner(id) !== this.selfId) throw new Error(`This peer does not own object ${id}.`);
+      if (this.isObjectHandoffPending(id)) throw new Error(`Object ${id} is paused for ownership handoff.`);
+      const version = { clock: ++this.clock, owner: this.selfId, ownershipEpoch: this.getOwnershipEpoch(id) };
+      this.objectVersions.set(id, version); this.objectStates.set(id, state);
+      const packet = { p: PROTOCOL, t: 'object-state', objectId: id, owner: this.selfId, clock: version.clock, ownershipEpoch: version.ownershipEpoch, state };
+      for (const conn of this.getConnections()) { try { conn.send(packet); } catch (_) {} }
+      this._emit('objectState', { objectId: id, state, owner: this.selfId, version });
+    }
+    close() {
+      if (this.closed) return;
+      this.closed = true;
+      this.started = false;
+      if (this.retransmitTimer) { clearInterval(this.retransmitTimer); this.retransmitTimer = null; }
+      for (const conn of this.getConnections()) { try { conn.send({ p: PROTOCOL, t: 'leave' }); } catch (_) {} try { conn.close(); } catch (_) {} }
+      this.connections.clear();
+      if (global.__dpMeshRoomV2 === this) global.__dpMeshRoomV2 = null;
+      try { this.peer.off?.('connection', this._onConnection); this.peer.off?.('error', this._onPeerError); this.peer.off?.('close', this._onPeerClose); } catch (_) {}
+      this._emit('closed', { roomCreator: this.isRoomCreator });
+    }
+  }
+
+  global.DustyPlaneMeshV2 = Object.freeze({
+    version: VERSION, maxPlayers: MAX_PLAYERS, protocol: PROTOCOL,
+    createPeerOptions, createPeer, MeshRoom,
+    getConnections: () => global.__dpMeshRoomV2 ? global.__dpMeshRoomV2.getConnections() : []
+  });
+})(window);
+
+</script>
+<!-- Inlined: DustyPlane-MeshV2-GameAdapter.js -->
+<script>
+/* Dusty Plane Multiplayer 2.0 — game-state boundary for MeshV2.
+ * Keeps participant-owned state separate from the shared aircraft simulation.
+ */
+(function (root, factory) {
+  const api = factory();
+  if (typeof module === 'object' && module.exports) module.exports = api;
+  if (root) root.DustyPlaneMeshV2GameAdapter = api;
+})(typeof globalThis !== 'undefined' ? globalThis : this, function () {
+  'use strict';
+
+  const VERSION = '2.0.0';
+  const PLAYER_FIELDS = Object.freeze([
+    'x', 'item', 'inv', 'seat', 'sit', 'wing', 'cls', 'hp', 'hpm', 'msg', 'msgT', 'dead', 'cause'
+  ]);
+  const AIRCRAFT_FIELDS = Object.freeze([
+    'k', 'D', 'ph', 'goal', 'inf', 'km', 'alt', 'o2', 'o2m', 'pr', 'tp', 'fuel', 'tm', 'eng',
+    'probs', 'ev', 'jet', 'evT', 'brT', 'frz', 'roll', 'patches', 'storm', 'rn', 'ice', 'tx', 'ty',
+    'upl', 'stcd', 'ap', 'fv', 'tk', 'lt', 'armor', 'sp', 'ol', 'ox', 'eL', 'eR', 'hx', 'fx', 'fxm',
+    'en', 'tilt', 'lamps', 'pw', 'pCd', 'pOpen', 'pb', 'lT', 'spT', 'fT', 'xT', 'th', 'set', 'radio',
+    'wind', 't', 'hw', 'pu', 'pu1', 'spw', 'zt'
+  ]);
+  const LOCAL_ONLY_FIELDS = Object.freeze([
+    'px', 'item', 'inv', 'mg', 'seat', 'sit', 'wing', 'cls', 'hp', 'hpm', 'fc', 'earn', 'pe',
+    'msg', 'msgT', 'dlg', 'task', 'adv', 'cf', 'dpStats', 'dpRunStart', 'dpFlightFx'
+  ]);
+
+  function cloneJson(value) {
+    if (value === undefined) return undefined;
+    return JSON.parse(JSON.stringify(value));
+  }
+  function finite(value, fallback) {
+    return Number.isFinite(Number(value)) ? Number(value) : fallback;
+  }
+  function isMeshCompatibleState(state) {
+    if (!state || typeof state !== 'object') return false;
+    if (state.story === true || state.adv) return false;
+    if (state.ph === 'adv' || state.ph === 'boss' || state.ph === 'cut') return false;
+    if (state.task || state.dlg) return false;
+    return true;
+  }
+  function extractPlayerState(player) {
+    if (!player || typeof player !== 'object') return null;
+    const state = {
+      version: 1,
+      x: finite(player.x, finite(player.px, 450)),
+      item: typeof player.item === 'string' ? player.item : null,
+      inv: Array.isArray(player.inv) ? player.inv.filter(item => typeof item === 'string').slice(0, 16) : [],
+      seat: !!player.seat,
+      sit: !!player.sit,
+      wing: player.wing && typeof player.wing === 'object' ? cloneJson(player.wing) : null,
+      cls: typeof player.cls === 'string' ? player.cls.slice(0, 24) : 'pil',
+      hp: finite(player.hp, 100),
+      hpm: Math.max(1, finite(player.hpm, 100)),
+      msg: typeof player.msg === 'string' ? player.msg.slice(0, 180) : '',
+      msgT: Math.max(0, finite(player.msgT, 0)),
+      dead: !!player.dead,
+      cause: typeof player.cause === 'string' ? player.cause.slice(0, 120) : ''
+    };
+    return state;
+  }
+  function isValidPlayerState(state) {
+    return !!state && state.version === 1 && Number.isFinite(state.x) &&
+      Array.isArray(state.inv) && typeof state.seat === 'boolean' && typeof state.sit === 'boolean';
+  }
+  function extractAircraftState(gameState) {
+    if (!isMeshCompatibleState(gameState)) return null;
+    const state = {};
+    try {
+      for (const key of AIRCRAFT_FIELDS) {
+        if (Object.prototype.hasOwnProperty.call(gameState, key)) state[key] = cloneJson(gameState[key]);
+      }
+    } catch (_) { return null; }
+    if (typeof state.ph !== 'string' || !Number.isFinite(Number(state.km))) return null;
+    return state;
+  }
+  function isValidAircraftState(state) {
+    if (!state || typeof state !== 'object' || !isMeshCompatibleState(state) || typeof state.ph !== 'string' || !Number.isFinite(Number(state.km))) return false;
+    if (LOCAL_ONLY_FIELDS.some(key => Object.prototype.hasOwnProperty.call(state, key))) return false;
+    const allowed = new Set(AIRCRAFT_FIELDS);
+    return Object.keys(state).every(key => allowed.has(key));
+  }
+  function mergeAircraftState(current, incoming) {
+    if (!current || typeof current !== 'object' || !isMeshCompatibleState(current) || !isValidAircraftState(incoming)) return null;
+    const next = { ...current };
+    for (const key of AIRCRAFT_FIELDS) {
+      if (Object.prototype.hasOwnProperty.call(incoming, key)) next[key] = cloneJson(incoming[key]);
+    }
+    return next;
+  }
+  function createGameAdapter(options) {
+    const o = options || {};
+    const mesh = o.mesh;
+    const getGameState = o.getGameState;
+    const setGameState = o.setGameState;
+    const getLocalPlayer = o.getLocalPlayer;
+    if (!mesh || typeof mesh.on !== 'function' || typeof getGameState !== 'function' ||
+        typeof setGameState !== 'function' || typeof getLocalPlayer !== 'function') {
+      throw new Error('MeshV2 adapter requires mesh, getGameState, setGameState and getLocalPlayer.');
+    }
+    const onStatus = typeof o.onStatus === 'function' ? o.onStatus : () => {};
+    const onSharedEvent = typeof o.onSharedEvent === 'function' ? o.onSharedEvent : null;
+    let started = false;
+    let unsubs = [];
+    let lastAircraftRevision = 0;
+    let lastPublishedRevision = 0;
+    let aircraftReady = !(typeof mesh.isObjectHandoffPending === 'function' && mesh.isObjectHandoffPending('aircraft'));
+    let awaitingResyncCheckpoint = false;
+
+    function status(type, details) {
+      try { onStatus({ type, ...(details || {}) }); } catch (_) {}
+    }
+    function listen(name, callback) {
+      const unsubscribe = mesh.on(name, callback);
+      if (typeof unsubscribe === 'function') unsubs.push(unsubscribe);
+    }
+    function applyAircraftEnvelope(packet) {
+      if (!packet || packet.objectId !== 'aircraft' || !packet.state) return false;
+      const envelope = packet.state;
+      if (envelope.version !== 1 || envelope.matchEpoch !== mesh.matchEpoch ||
+          Number(envelope.ownershipEpoch) !== mesh.getOwnershipEpoch('aircraft') ||
+          packet.owner !== mesh.getObjectOwner('aircraft') || !Number.isInteger(Number(envelope.aircraftRevision)) ||
+          !Number.isInteger(Number(envelope.eventSeq)) || !isValidAircraftState(envelope.state)) return false;
+      const revision = Number(envelope.aircraftRevision);
+      if (revision <= lastAircraftRevision) return false;
+      lastAircraftRevision = revision;
+      if (packet.owner === mesh.selfId) return true;
+      const merged = mergeAircraftState(getGameState(), envelope.state);
+      if (!merged) return false;
+      setGameState(merged, { kind: 'aircraftState', peerId: packet.owner, aircraftRevision: revision, eventSeq: Number(envelope.eventSeq) });
+      return true;
+    }
+    function applyAircraftCheckpoint(checkpoint, force) {
+      if (!checkpoint || checkpoint.matchEpoch !== mesh.matchEpoch ||
+          Number(checkpoint.ownershipEpoch) !== mesh.getOwnershipEpoch('aircraft') ||
+          !Number.isInteger(Number(checkpoint.aircraftRevision)) || !Number.isInteger(Number(checkpoint.eventSeq)) ||
+          (!force && Number(checkpoint.aircraftRevision) < lastAircraftRevision) || !isValidAircraftState(checkpoint.state)) return false;
+      const merged = mergeAircraftState(getGameState(), checkpoint.state);
+      if (!merged) return false;
+      lastAircraftRevision = Number(checkpoint.aircraftRevision);
+      lastPublishedRevision = Math.max(lastPublishedRevision, lastAircraftRevision);
+      setGameState(merged, { kind: 'aircraftCheckpoint', checkpoint });
+      status('aircraftCheckpointApplied', { aircraftRevision: lastAircraftRevision, eventSeq: Number(checkpoint.eventSeq) });
+      return true;
+    }
+
+    return Object.freeze({
+      start() {
+        if (started) return this;
+        started = true;
+        listen('playerState', packet => {
+          if (!packet || packet.peerId === mesh.selfId || !isValidPlayerState(packet.state)) return;
+          const safeState = extractPlayerState(packet.state);
+          if (!safeState || !isValidPlayerState(safeState)) return;
+          setGameState(getGameState(), { kind: 'playerState', peerId: packet.peerId, state: safeState });
+        });
+        listen('objectState', applyAircraftEnvelope);
+        listen('event', event => {
+          if (onSharedEvent) onSharedEvent(event);
+          else setGameState(getGameState(), { kind: 'sharedEvent', event });
+        });
+        listen('eventGap', data => status('eventGap', data));
+        listen('eventResyncRequired', data => {
+          awaitingResyncCheckpoint = true;
+          if (typeof mesh.requestCheckpoint === 'function') mesh.requestCheckpoint('aircraft');
+          status('eventResyncRequired', data);
+        });
+        listen('checkpointMissing', data => status('checkpointMissing', data));
+        listen('ownershipHandoffRequired', data => {
+          if (data && data.objectId === 'aircraft') aircraftReady = false;
+          status('ownershipHandoffRequired', data);
+          if (data && data.objectId === 'aircraft' && data.owner === mesh.selfId && typeof mesh.beginOwnershipHandoff === 'function') mesh.beginOwnershipHandoff('aircraft');
+        });
+        listen('ownershipHandoffBlocked', data => {
+          if (!data || !data.objectId || data.objectId === 'aircraft') aircraftReady = false;
+          status('ownershipHandoffBlocked', data);
+        });
+        listen('checkpoint', checkpoint => {
+          if (awaitingResyncCheckpoint) {
+            if (applyAircraftCheckpoint(checkpoint, true)) awaitingResyncCheckpoint = false;
+          } else applyAircraftCheckpoint(checkpoint, false);
+          status('checkpointReceived', { checkpoint });
+        });
+        listen('ownershipChanged', data => {
+          const applied = data && data.checkpoint ? applyAircraftCheckpoint(data.checkpoint, true) : true;
+          aircraftReady = !!applied && !(typeof mesh.isObjectHandoffPending === 'function' && mesh.isObjectHandoffPending('aircraft'));
+          status('ownershipChanged', data);
+        });
+        return this;
+      },
+      stop() {
+        for (const unsubscribe of unsubs.splice(0)) { try { unsubscribe(); } catch (_) {} }
+        started = false;
+      },
+      isStarted() { return started; },
+      isAircraftOwner() { return mesh.getObjectOwner('aircraft') === mesh.selfId; },
+      isAircraftReady() { return aircraftReady && !(typeof mesh.isObjectHandoffPending === 'function' && mesh.isObjectHandoffPending('aircraft')); },
+      runAircraftTick(callback) {
+        if (!started || !this.isAircraftOwner() || !this.isAircraftReady() || typeof callback !== 'function') return false;
+        callback();
+        return true;
+      },
+      runLocalTick(callback) {
+        if (!started || typeof callback !== 'function') return false;
+        callback();
+        return true;
+      },
+      publishLocalPlayerState() {
+        if (!started || typeof mesh.broadcastPlayerState !== 'function') return false;
+        const state = extractPlayerState(getLocalPlayer());
+        if (!state) return false;
+        mesh.broadcastPlayerState(state);
+        return state;
+      },
+      publishAircraftState() {
+        if (!started || typeof mesh.setObjectState !== 'function' || mesh.getObjectOwner('aircraft') !== mesh.selfId || !this.isAircraftReady()) return false;
+        const state = extractAircraftState(getGameState());
+        if (!state) { status('unsupportedGameState', { reason: 'story-or-callback-state' }); return false; }
+        const revision = Math.max(lastAircraftRevision, lastPublishedRevision) + 1;
+        const envelope = {
+          version: 1,
+          matchEpoch: mesh.matchEpoch,
+          ownershipEpoch: mesh.getOwnershipEpoch('aircraft'),
+          aircraftRevision: revision,
+          eventSeq: Number(mesh.lastAppliedSeq != null ? mesh.lastAppliedSeq : mesh.eventSeq) || 0,
+          state
+        };
+        lastAircraftRevision = revision;
+        lastPublishedRevision = revision;
+        mesh.setObjectState('aircraft', envelope);
+        return envelope;
+      },
+      publishAircraftCheckpoint() {
+        if (!started || typeof mesh.publishCheckpoint !== 'function' || mesh.getObjectOwner('aircraft') !== mesh.selfId || !this.isAircraftReady()) return false;
+        const state = extractAircraftState(getGameState());
+        if (!state) { status('unsupportedGameState', { reason: 'story-or-callback-state' }); return false; }
+        const revision = Math.max(lastAircraftRevision, lastPublishedRevision);
+        const checkpoint = mesh.publishCheckpoint('aircraft', {
+          matchEpoch: mesh.matchEpoch,
+          ownershipEpoch: mesh.getOwnershipEpoch('aircraft'),
+          aircraftRevision: revision,
+          eventSeq: Number(mesh.lastAppliedSeq != null ? mesh.lastAppliedSeq : mesh.eventSeq) || 0,
+          state
+        });
+        return checkpoint || false;
+      },
+      submitSharedAction(name, payload, opId) {
+        if (!started || typeof mesh.submitCommand !== 'function') return { accepted: false, reason: 'adapter-not-started' };
+        if (!this.isAircraftReady()) return { accepted: false, reason: 'aircraft-handoff-pending' };
+        return mesh.submitCommand(name, payload, opId);
+      },
+      applyAircraftCheckpoint,
+      getAircraftRevision() { return lastAircraftRevision; }
+    });
+  }
+
+  return Object.freeze({
+    version: VERSION,
+    PLAYER_FIELDS,
+    AIRCRAFT_FIELDS,
+    LOCAL_ONLY_FIELDS,
+    extractPlayerState,
+    isValidPlayerState,
+    extractAircraftState,
+    isValidAircraftState,
+    isMeshCompatibleState,
+    mergeAircraftState,
+    createGameAdapter
+  });
+});
+
+</script>
+<!-- Inlined: DustyPlane-MeshV2-Integration.js -->
+<script>
+/* Dusty Plane Multiplayer 2.0 — integration bridge between the game loop and MeshV2. */
+(function (root, factory) {
+  const api = factory(root);
+  if (typeof module === 'object' && module.exports) module.exports = api;
+  if (root) root.DustyPlaneMeshV2Integration = api;
+})(typeof globalThis !== 'undefined' ? globalThis : this, function (root) {
+  'use strict';
+  let wrappersInstalled = false;
+
+  function legacyApi() { return root.DustyPlaneLegacyNetApi || null; }
+  function legacyCall(name, ...args) {
+    const api = legacyApi();
+    return api && typeof api[name] === 'function' ? api[name](...args) : undefined;
+  }
+  function gameState() { return S; }
+  function setGameState(next) { S = next; }
+  function active(net) { return !!(net && net.networkMode === 'mesh-v2' && net.meshAdapter && net.meshAdapter.isStarted()); }
+  function copy(value) { return value == null ? value : JSON.parse(JSON.stringify(value)); }
+  function makeOpId(net, prefix) {
+    net.meshOpSeq = (Number(net.meshOpSeq) || 0) + 1;
+    return `${net.selfId || 'peer'}:${prefix || 'action'}:${net.meshOpSeq}`;
+  }
+  function ensureProblemId(net, problem) {
+    if (!problem || typeof problem !== 'object') return null;
+    if (!problem.pid) {
+      net.meshProblemSeq = (Number(net.meshProblemSeq) || 0) + 1;
+      problem.pid = `${net.meshRoom?.matchEpoch || 'run'}:p${net.meshProblemSeq}`;
+    }
+    return String(problem.pid);
+  }
+  function submit(net, name, payload, prefix) {
+    if (!active(net)) return { accepted: false, reason: 'mesh-not-active' };
+    return net.meshAdapter.submitSharedAction(name, payload || {}, makeOpId(net, prefix || name));
+  }
+  function removeProblem(problemId) {
+    if (!S || !Array.isArray(S.probs)) return;
+    S.probs = S.probs.filter(problem => String(problem.pid || '') !== String(problemId));
+  }
+  function applySharedEvent(event) {
+    if (!S || !event || !event.name) return;
+    const p = event.payload || {};
+    switch (event.name) {
+      case 'aircraft-phase':
+        if (typeof p.ph === 'string') S.ph = p.ph;
+        for (const key of ['goal', 'alt', 'tk', 'lt']) if (p[key] != null) S[key] = p[key];
+        break;
+      case 'aircraft-problems':
+        if (Array.isArray(p.probs)) S.probs = copy(p.probs);
+        if (Array.isArray(p.patches)) S.patches = copy(p.patches);
+        if (Array.isArray(p.armor)) S.armor = copy(p.armor);
+        if (Array.isArray(p.en)) S.en = copy(p.en);
+        if (Array.isArray(p.lamps)) S.lamps = copy(p.lamps);
+        break;
+      case 'aircraft-event':
+        S.ev = copy(p.ev); S.jet = copy(p.jet);
+        if (p.evT != null) S.evT = p.evT;
+        if (p.brT != null) S.brT = p.brT;
+        break;
+      case 'aircraft-systems':
+        for (const key of ['eng', 'ap', 'th', 'radio', 'pw', 'pCd', 'pOpen', 'en', 'lamps']) if (p[key] != null) S[key] = copy(p[key]);
+        break;
+      case 'aircraft-engine': S.eng = !!p.enabled; break;
+      case 'aircraft-autopilot': S.ap = !!p.enabled; break;
+      case 'aircraft-radio': S.radio = !!p.enabled; break;
+      case 'aircraft-throttle': S.th = Math.max(0, Math.min(2, Number(p.value) || 0)); break;
+      case 'aircraft-takeoff': S.ph = 'takeoff'; S.tk = 0; S.alt = 0; break;
+      case 'aircraft-panel':
+        S.pOpen = !!p.open;
+        if (p.cooldown != null) S.pCd = Number(p.cooldown) || 0;
+        if (p.enabled) { S.pw = true; S.pOpen = false; }
+        break;
+      case 'aircraft-instant-repair': removeProblem(p.problemId); break;
+      case 'aircraft-repair': {
+        const problem = (S.probs || []).find(item => String(item.pid || '') === String(p.problemId));
+        if (!problem) break;
+        removeProblem(p.problemId);
+        if (problem.t === 'lamp' && Array.isArray(S.lamps)) S.lamps[problem.i] = true;
+        if (problem.t === 'eng' && Array.isArray(S.en)) S.en[problem.i] = true;
+        if (problem.t === 'hole' && p.patch) { S.patches.push(copy(p.patch)); if (S.patches.length > 40) S.patches.shift(); }
+        if (problem.t === 'window' && p.actorClass === 'eng') S.armor.push(problem.x);
+        break;
+      }
+      case 'aircraft-fuel-fill':
+        S.fuel = Math.min(Number(S.tm) || 100, (Number(S.fuel) || 0) + Math.max(0, Number(p.amount) || 0));
+        for (const spill of Array.isArray(p.spills) ? p.spills : []) {
+          if (!S.probs.some(item => item.pid === spill.pid)) S.probs.push(copy({ ...spill, t: 'puddle' }));
+        }
+        break;
+      case 'aircraft-oxygen-fill': S.o2 = Math.min(Number(S.o2m) || 100, Math.max(Number(S.o2) || 0, Number(p.value) || 0)); break;
+      case 'aircraft-fm-success':
+        S.ev = null; if (S.jet) S.jet.leave = true; break;
+      case 'aircraft-fm-fail':
+        S.ev = null; if (S.jet) S.jet.leave = true;
+        if (Array.isArray(S.en) && Number.isInteger(p.brokenEngine)) S.en[p.brokenEngine] = false;
+        for (const problem of Array.isArray(p.problems) ? p.problems : []) {
+          if (!S.probs.some(item => item.pid === problem.pid)) S.probs.push(copy(problem));
+        }
+        break;
+    }
+  }
+  function captureDiscreteState() {
+    if (!S) return null;
+    const problems = (S.probs || []).map(p => [p.pid, p.t, p.x, p.y, p.b, p.sd]);
+    const event = S.ev ? [S.ev.k, S.ev.ph, S.ev.pilotId, S.ev.dir, S.ev.fast] : null;
+    const systems = [S.eng, S.ap, S.th, S.radio, S.pw, S.pCd, S.pOpen, S.en, S.lamps];
+    return {
+      ph: S.ph, goal: S.goal, alt: S.alt, tk: S.tk, lt: S.lt,
+      problems: JSON.stringify(problems), event: JSON.stringify(event), systems: JSON.stringify(systems)
+    };
+  }
+  function publishDiscreteChanges(net, before, after) {
+    if (!before || !after || !active(net) || !net.meshAdapter.isAircraftOwner() || !net.meshAdapter.isAircraftReady()) return;
+    if (before.ph !== after.ph) submit(net, 'aircraft-phase', { ph: S.ph, goal: S.goal, alt: S.alt, tk: S.tk, lt: S.lt }, 'phase');
+    if (before.problems !== after.problems) submit(net, 'aircraft-problems', { probs: S.probs, patches: S.patches, armor: S.armor, en: S.en, lamps: S.lamps }, 'problems');
+    if (before.event !== after.event) submit(net, 'aircraft-event', { ev: S.ev, jet: S.jet, evT: S.evT, brT: S.brT }, 'event');
+    if (before.systems !== after.systems) submit(net, 'aircraft-systems', { eng: S.eng, ap: S.ap, th: S.th, radio: S.radio, pw: S.pw, pCd: S.pCd, pOpen: S.pOpen, en: S.en, lamps: S.lamps }, 'systems');
+  }
+  function localVitals(dt) {
+    if (!S || !Number.isFinite(dt) || dt <= 0) return;
+    let damage = 0;
+    if (S.o2 <= 0) damage += 4;
+    else if (S.o2m > 0 && S.o2 / S.o2m < .12) damage += 1.2;
+    if (S.tp < 2) damage += (2 - S.tp) * .04;
+    for (const p of S.probs || []) if ((p.t === 'fire' || p.t === 'puddle') && Math.abs((p.x || 0) - S.px) < 34) damage += p.t === 'fire' ? 1.2 : .25;
+    if (damage > 0) S.hp = Math.max(0, S.hp - damage * dt);
+    else S.hp = Math.min(S.hpm || 100, (S.hp || 0) + .35 * dt);
+    if (S.cf > 0) S.cf = Math.max(0, S.cf - dt);
+    if (S.cbt > 0) S.cbt = Math.max(0, S.cbt - dt);
+    if (S.msgT < 900) S.msgT -= dt;
+    if (S.flash > 0) S.flash = Math.max(0, S.flash - dt);
+    if (S.inf) {
+      const mark = Math.floor((S.km || 0) / 1000);
+      if (mark > (S.mk || 0)) { S.fc = (S.fc || 0) + (mark - (S.mk || 0)) * 20; S.mk = mark; }
+    }
+  }
+  function localTick(dt, net) {
+    if (!S || S.ph === 'over' || S.dlg) return;
+    if (!S.seat && !S.mg && !S.sit) {
+      let direction = 0;
+      if (K.ArrowLeft || K.KeyA) direction--;
+      if (K.ArrowRight || K.KeyD) direction++;
+      if (Math.cos(S.roll || 0) < -.2 && S.cls !== 'acr') direction = -direction;
+      const slipping = (S.probs || []).some(p => p.t === 'puddle' && Math.abs(p.x - S.px) < 38);
+      const speed = S.wing ? 16 : slipping ? (S.cls === 'cle' ? 42 : S.cls === 'str' ? 120 : 55) : (S.cls === 'run' ? 225 : S.cls === 'tru' ? 128 : S.cls === 'acr' ? 180 : 150);
+      S.px = Math.max(55, Math.min(850, S.px + direction * speed * (S.cf > 0 ? 1.35 : 1) * dt));
+      if (S.wing && typeof DOORS !== 'undefined' && typeof EXS !== 'undefined') {
+        const a = DOORS[S.wing.i], b = EXS[S.wing.i];
+        S.px = Math.max(Math.min(a, b), Math.min(Math.max(a, b), S.px));
+      }
+    }
+    const m = S.mg;
+    if (m) {
+      if (m.k === 'fu') fuelMinigameTick(m, dt, net);
+      else if (m.k === 'tp' && typeof tpUpd === 'function') tpUpd(m, dt);
+      else if (m.k === 'tm') {
+        m.pos += m.dir * m.sp * dt;
+        if (m.pos > 1) { m.pos = 1; m.dir = -1; }
+        if (m.pos < 0) { m.pos = 0; m.dir = 1; }
+      } else if (m.k === 'wd') {
+        m.meshT = (m.meshT || 0) + dt;
+        m.g = Math.max(0, Math.min(1, m.g + (K.Space ? 1 : -.8 * (S.cls === 'wel' ? 1.55 : 1)) * dt));
+        const target = .5 + .25 * Math.sin(m.meshT * 1.4);
+        m.pg = Math.max(0, m.pg + (Math.abs(m.g - target) < .12 ? dt / 3.5 : -dt * .15));
+        if (m.pg >= 1 && typeof done === 'function') done();
+      }
+    }
+    localVitals(dt);
+  }
+  function fuelMinigameTick(m, dt, net) {
+    m.g = Math.max(0, Math.min(1, m.g + (K.Space ? 1.1 : -.9) * dt));
+    const rate = m.g > .85 ? 0 : m.g >= .35 && m.g <= .65 ? 16 * (S.cls === 'ful' ? 2 : 1) : m.g > .2 ? 6 : 0;
+    const amount = Math.min(m.left, rate * dt);
+    m.left -= amount;
+    m.added = (m.added || 0) + amount;
+    m.spills = m.spills || [];
+    if (m.g > .85) {
+      m.sp += dt;
+      if (m.sp > .8) {
+        m.sp = 0; m.left = Math.max(0, m.left - 3);
+        const spill = { pid: `${net.meshRoom?.matchEpoch || 'run'}:spill:${makeOpId(net, 'spill')}`, x: S.px, y: 0, sd: Math.random() * 999, r: 10 };
+        m.spills.push(spill);
+        if (typeof toast === 'function') toast('Топливо разлилось!', 2);
+      }
+    }
+    if (m.left <= .05) {
+      S.mg = null;
+      if (typeof dropItem === 'function') dropItem();
+      S.fc = (S.fc || 0) + 2;
+      submit(net, 'aircraft-fuel-fill', { amount: m.added || 0, spills: m.spills }, 'fuel-fill');
+      if (typeof toast === 'function') toast('Канистра залита');
+    }
+  }
+  function meshKey(code, net, baseKey) {
+    if (!active(net) || !S) return baseKey(code);
+    if (root.DustyPlaneMeshV2GameAdapter && !root.DustyPlaneMeshV2GameAdapter.isMeshCompatibleState(S)) return;
+    if (S.mg && S.mg.k === 'pm' && code === 'Space') {
+      const rate = (Number(S.o2m) || 100) * .035 * (S.cls === 'div' ? 2 : 1) / (1 + 2 * (Number(S.sp) || 0));
+      S.mg.pendingO2 = Math.min(S.o2m, (S.mg.pendingO2 == null ? S.o2 : S.mg.pendingO2) + rate);
+      if (S.mg.pendingO2 >= S.o2m) {
+        S.mg = null; S.fc = (S.fc || 0) + 2;
+        submit(net, 'aircraft-oxygen-fill', { value: S.o2m }, 'oxygen-fill');
+      }
+      return;
+    }
+    if (S.mg) return baseKey(code);
+    if (code === 'KeyE' && S.ph === 'ground' && Math.abs(S.px - HELM) < 30) {
+      submit(net, 'aircraft-takeoff', {}, 'takeoff'); return;
+    }
+    if (code === 'KeyF' && S.ph === 'flight' && Math.abs(S.px - HELM) < 30) {
+      submit(net, 'aircraft-engine', { enabled: !S.eng }, 'engine'); return;
+    }
+    if (code === 'KeyG' && S.ph === 'flight' && Math.abs(S.px - HELM) < 30) {
+      submit(net, 'aircraft-autopilot', { enabled: !S.ap }, 'autopilot'); return;
+    }
+    if (code === 'KeyR' && S.ph === 'flight' && Math.abs(S.px - 90) < 55) {
+      submit(net, 'aircraft-radio', { enabled: !S.radio }, 'radio'); return;
+    }
+    if (code === 'Digit1' || code === 'Digit2' || code === 'Digit3') {
+      if (S.ph === 'flight' && Math.abs(S.px - HELM) < 30) {
+        submit(net, 'aircraft-throttle', { value: Number(code.slice(-1)) - 1 }, 'throttle'); return;
+      }
+    }
+    if (code === 'KeyE' && typeof PNX !== 'undefined' && Math.abs(S.px - PNX) < 14) {
+      if (S.pw) { if (typeof toast === 'function') toast('Электричество в порядке'); return; }
+      if (!S.pOpen) { submit(net, 'aircraft-panel', { open: true }, 'panel-open'); return; }
+      if (S.pCd > 0) { if (typeof toast === 'function') toast('Контакты искрят... подождите'); return; }
+      const success = Math.random() < (S.cls === 'ele' ? .8 : S.cls === 'hak' ? 1 : .4);
+      submit(net, 'aircraft-panel', { open: false, enabled: success, cooldown: success ? 0 : 2 }, 'panel-try'); return;
+    }
+    return baseKey(code);
+  }
+  function installWrappers() {
+    if (wrappersInstalled) return;
+    wrappersInstalled = true;
+    if (typeof root.upd === 'function') {
+      const base = root.upd;
+      root.upd = function (dt) {
+        const net = root.DustyPlaneNetwork;
+        if (!active(net) || !net.gameStarted || !S) return base.call(this, dt);
+        if (root.DustyPlaneMeshV2GameAdapter && !root.DustyPlaneMeshV2GameAdapter.isMeshCompatibleState(S)) {
+          net.meshUnsupported = true;
+          if (!net.meshUnsupportedNotified && typeof toast === 'function') { toast('Этот сюжетный режим пока использует legacy-мультиплеер', 5); net.meshUnsupportedNotified = true; }
+          return;
+        }
+        const bridge = net.meshBridge;
+        bridge.tick(dt, () => base.call(this, dt));
+      };
+    }
+    if (typeof root.key === 'function') {
+      const base = root.key;
+      root.key = function (code) { return meshKey(code, root.DustyPlaneNetwork, base.bind(this)); };
+    }
+    if (typeof root.done === 'function') {
+      const base = root.done;
+      root.done = function () {
+        const net = root.DustyPlaneNetwork;
+        if (!active(net) || !S || !S.mg || !S.mg.p) return base.call(this);
+        const m = S.mg, p = m.p, problemId = ensureProblemId(net, p);
+        const payload = {
+          problemId, actorClass: S.cls,
+          patch: p.t === 'hole' ? { x: p.x, y: p.y, a: (Math.random() - .5) * .5 } : null
+        };
+        submit(net, 'aircraft-repair', payload, 'repair');
+        S.mg = null; S.fc = (S.fc || 0) + ((typeof BN !== 'undefined' && BN[p.t]) || 3);
+        if (typeof beep === 'function') beep(900, .2);
+        if (typeof toast === 'function') toast('Работа завершена');
+      };
+    }
+    if (typeof root.fuUpd === 'function') {
+      const base = root.fuUpd;
+      root.fuUpd = function (m, dt) {
+        const net = root.DustyPlaneNetwork;
+        if (!active(net)) return base.call(this, m, dt);
+        return fuelMinigameTick(m, dt, net);
+      };
+    }
+    if (typeof root.startMg === 'function') {
+      const base = root.startMg;
+      root.startMg = function (problem) {
+        const net = root.DustyPlaneNetwork;
+        if (active(net) && problem && ((problem.t === 'puddle' && (S.cls === 'cle' || (S.cls === 'fir' && problem.b))) || (problem.t === 'fire' && S.cls === 'fir'))) {
+          const problemId = ensureProblemId(net, problem);
+          submit(net, 'aircraft-instant-repair', { problemId, actorClass: S.cls }, 'instant-repair');
+          S.fc = (S.fc || 0) + 3;
+          if (typeof toast === 'function') toast('Участок очищен');
+          return;
+        }
+        return base.call(this, problem);
+      };
+    }
+    if (typeof root.fmOk === 'function') {
+      const base = root.fmOk;
+      root.fmOk = function () {
+        const net = root.DustyPlaneNetwork;
+        if (!active(net)) return base.call(this);
+        S.seat = false; S.px = 790;
+        submit(net, 'aircraft-fm-success', {}, 'fm-success');
+      };
+    }
+    if (typeof root.fmFail === 'function') {
+      const base = root.fmFail;
+      root.fmFail = function () {
+        const net = root.DustyPlaneNetwork;
+        if (!active(net)) return base.call(this);
+        S.seat = false; S.px = 790; S.flash = 1;
+        const brokenEngine = Math.random() < .5 ? 0 : 1;
+        const problems = [];
+        for (let i = 0; i < 2; i++) problems.push({ pid: `${net.meshRoom?.matchEpoch || 'run'}:fm:${makeOpId(net, 'fire')}`, t: 'fire', x: 70 + Math.random() * 140, y: 0, sd: Math.random() * 999, r: 10 });
+        for (let i = 0; i < 3; i++) problems.push({ pid: `${net.meshRoom?.matchEpoch || 'run'}:fm:${makeOpId(net, 'hole')}`, t: 'hole', x: 70 + Math.random() * 140, y: Math.random() < .5 ? 20 : 410, sd: Math.random() * 999, r: 10 });
+        submit(net, 'aircraft-fm-fail', { brokenEngine, problems }, 'fm-fail');
+      };
+    }
+    if (typeof root.addProb === 'function') {
+      const base = root.addProb;
+      root.addProb = function (...args) {
+        const result = base.apply(this, args);
+        const net = root.DustyPlaneNetwork;
+        if (active(net) && S && S.probs && S.probs.length) ensureProblemId(net, S.probs[S.probs.length - 1]);
+        return result;
+      };
+    }
+  }
+
+  function createBridge(adapter, net, options) {
+    const o = options || {};
+    let lastAircraftAt = 0, lastCheckpointAt = 0, lastPlayerAt = 0;
+    let previousDiscrete = null;
+    return Object.freeze({
+      tick(dt, aircraftStep) {
+        const now = Date.now();
+        if (adapter.runAircraftTick(() => {
+          previousDiscrete = captureDiscreteState();
+          aircraftStep();
+          publishDiscreteChanges(net, previousDiscrete, captureDiscreteState());
+        })) {
+          if (now - lastAircraftAt >= 120) { adapter.publishAircraftState(); lastAircraftAt = now; }
+          if (now - lastCheckpointAt >= 3000) { adapter.publishAircraftCheckpoint(); lastCheckpointAt = now; }
+        } else if (typeof o.localStep === 'function') o.localStep(dt);
+        if (now - lastPlayerAt >= 100) { adapter.publishLocalPlayerState(); lastPlayerAt = now; }
+      },
+      submit(name, payload, opId) { return adapter.submitSharedAction(name, payload, opId); },
+      getTimes() { return { lastAircraftAt, lastCheckpointAt, lastPlayerAt }; }
+    });
+  }
+
+  function attach(options) {
+    const o = options || {};
+    const net = o.net || root.DustyPlaneNetwork;
+    const mesh = o.mesh;
+    const Adapter = root.DustyPlaneMeshV2GameAdapter;
+    if (!net || !mesh || !Adapter) throw new Error('MeshV2 integration requires NET, MeshRoom and GameAdapter.');
+    if ((typeof MODE !== 'undefined' && MODE === 'st') || (typeof S !== 'undefined' && S && !Adapter.isMeshCompatibleState(S))) {
+      throw new Error('Этот сюжетный режим пока должен использовать legacy-мультиплеер.');
+    }
+    if (net.meshAdapter && typeof net.meshAdapter.stop === 'function') net.meshAdapter.stop();
+    const previous = { role: net.role, networkMode: net.networkMode, connections: net.connections, peer: net.peer, selfId: net.selfId, hostId: net.hostId, hostConn: net.hostConn, players: net.players, maxPlayers: net.maxPlayers, roomPeerId: net.roomPeerId };
+    net.meshRoom = mesh; net.peer = mesh.peer; net.connections = mesh.connections;
+    net.selfId = mesh.selfId; net.hostId = mesh.roomPeerId; net.roomPeerId = mesh.roomPeerId; net.maxPlayers = mesh.maxPlayers; net.hostConn = null; net.role = 'mesh'; net.networkMode = 'mesh-v2';
+    net.isMeshMode = true; net.meshOpSeq = 0; net.meshProblemSeq = 0;
+    const rosterToPlayers = roster => {
+      const next = {};
+      for (const item of roster || []) {
+        const old = net.players[item.peerId] || {};
+        next[item.peerId] = { ...old, id: item.peerId, name: item.nick || old.name || 'Игрок', host: item.peerId === mesh.getCoordinator() };
+      }
+      net.players = next;
+    };
+    rosterToPlayers(mesh.getRoster());
+    const rosterUnsub = mesh.on('roster', rosterToPlayers);
+    net.meshRosterUnsub = rosterUnsub;
+    net._meshPrevious = previous;
+    const adapter = Adapter.createGameAdapter({
+      mesh,
+      getGameState: gameState,
+      setGameState(next, meta) {
+        if (meta && (meta.kind === 'aircraftState' || meta.kind === 'aircraftCheckpoint')) setGameState(next);
+        else if (meta && meta.kind === 'playerState') {
+          const previousPlayer = net.players[meta.peerId] || { id: meta.peerId };
+          net.players[meta.peerId] = { ...previousPlayer, ...meta.state, id: meta.peerId };
+        }
+      },
+      getLocalPlayer: () => ({ x: S?.px, item: S?.item, inv: S?.inv, seat: S?.seat, sit: S?.sit, wing: S?.wing, cls: S?.cls, hp: S?.hp, hpm: S?.hpm, msg: S?.msg, msgT: S?.msgT }),
+      onSharedEvent: event => handleMeshEvent(net, event),
+      onStatus(status) {
+        net.meshStatus = status;
+        if (status.type === 'ownershipHandoffBlocked' && typeof toast === 'function') toast('Передача самолёта приостановлена: нет общего состояния', 5);
+      }
+    });
+    net.meshAdapter = adapter;
+    net.meshBridge = createBridge(adapter, net, { localStep: dt => localTick(dt, net) });
+    adapter.start();
+    if (S && Array.isArray(S.probs)) for (const problem of S.probs) ensureProblemId(net, problem);
+    return adapter;
+  }
+  function detach(netArg) {
+    const net = netArg || root.DustyPlaneNetwork;
+    if (!net) return false;
+    if (net.meshAdapter && typeof net.meshAdapter.stop === 'function') net.meshAdapter.stop();
+    if (net.meshRosterUnsub) { try { net.meshRosterUnsub(); } catch (_) {} }
+    if (net.meshEventUnsubs) for (const off of net.meshEventUnsubs) { try { off(); } catch (_) {} }
+    net.meshAdapter = null; net.meshBridge = null; net.meshRoom = null; net.isMeshMode = false;
+    const previous = net._meshPrevious || {};
+    for (const key of ['role', 'networkMode', 'connections', 'peer', 'selfId', 'hostId', 'hostConn', 'players', 'maxPlayers', 'roomPeerId']) if (Object.prototype.hasOwnProperty.call(previous, key)) net[key] = previous[key];
+    delete net._meshPrevious; delete net.meshRosterUnsub; delete net.meshEventUnsubs;
+    return true;
+  }
+
+  async function connectRoom(options) {
+    const o = options || {};
+    const Mesh = o.Mesh || root.DustyPlaneMeshV2;
+    if (!Mesh || typeof Mesh.MeshRoom !== 'function') throw new Error('MeshV2 transport is not loaded.');
+    if (!o.peer) throw new Error('PeerJS instance is required.');
+    const room = new Mesh.MeshRoom({
+      peer: o.peer, isRoomCreator: !!o.isRoomCreator, roomPeerId: o.roomPeerId,
+      nick: o.nick || 'Player', maxPlayers: o.maxPlayers || 10
+    });
+    let offReady = () => {}, offRejected = () => {};
+    let timer = null;
+    const ready = new Promise((resolve, reject) => {
+      offReady = room.on('ready', resolve);
+      offRejected = room.on('rejected', reason => reject(new Error(`Room rejected: ${reason}`)));
+      timer = setTimeout(() => reject(new Error('Mesh room handshake timeout.')), Number(o.timeoutMs) || 15000);
+    });
+    try {
+      await room.start();
+      await ready;
+      return room;
+    } catch (error) {
+      try { room.close(); } catch (_) {}
+      throw error;
+    } finally {
+      if (timer) clearTimeout(timer);
+      offReady(); offRejected();
+    }
+  }
+
+  function meshConfigFromNet(net) {
+    return {
+      mode: ['free', 'inf', 'sto'].includes(net.mode) ? net.mode : 'free',
+      difficulty: ['vez', 'easy', 'normal', 'hard'].includes(net.difficulty) ? net.difficulty : 'normal',
+      maxPlayers: Math.max(2, Math.min(10, Number(net.maxPlayers) || 4)),
+      region: net.region === 'asia' ? 'asia' : 'eu',
+      squad: !!net.squad, isPublic: !!net.isPublic
+    };
+  }
+  function applyMeshConfig(net, config) {
+    if (!net || !config) return;
+    net.mode = ['free', 'inf', 'sto'].includes(config.mode) ? config.mode : 'free';
+    net.difficulty = ['vez', 'easy', 'normal', 'hard'].includes(config.difficulty) ? config.difficulty : 'normal';
+    net.maxPlayers = Math.max(2, Math.min(10, Number(config.maxPlayers) || net.maxPlayers || 4));
+    net.region = config.region === 'asia' ? 'asia' : 'eu';
+    net.squad = !!config.squad; net.isPublic = !!config.isPublic;
+    net.roomConfig = meshConfigFromNet(net);
+    legacyCall('setMode', net.mode);
+    const mode = root.document && root.document.getElementById('netMode');
+    const difficulty = root.document && root.document.getElementById('netDifficulty');
+    if (mode) mode.value = net.mode;
+    if (difficulty) difficulty.value = net.difficulty;
+    legacyCall('renderLobby');
+  }
+  function beginMeshGame(net, config) {
+    if (!net || net.gameStarted) return false;
+    applyMeshConfig(net, config || net.roomConfig || meshConfigFromNet(net));
+    net.gameStarted = true;
+    if (typeof root.start === 'function') root.start(net.difficulty);
+    legacyCall('hideOverlay');
+    legacyCall('renderLobby');
+    return true;
+  }
+  function handleMeshEvent(net, event) {
+    if (!event || typeof event.name !== 'string') return;
+    const mesh = net && net.meshRoom;
+    if (event.name === 'room-config-request') {
+      if (mesh && mesh.getCoordinator() === mesh.selfId) mesh.emitEvent('room-config', net.roomConfig || meshConfigFromNet(net));
+      return;
+    }
+    if (event.name === 'room-config' || event.name === 'room-start') {
+      if (!mesh || event.owner !== mesh.getCoordinator()) return;
+      if (event.name === 'room-config') applyMeshConfig(net, event.payload || {});
+      else beginMeshGame(net, event.payload || {});
+      return;
+    }
+    if (event.name === 'chat-message') {
+      legacyCall('dpAddChatMessage', event.payload, false);
+      return;
+    }
+    applySharedEvent(event);
+  }
+  function updateMeshRoster(net, mesh, roster) {
+    const previous = net.players || {};
+    const next = {};
+    for (const item of roster || []) {
+      const old = previous[item.peerId] || {};
+      next[item.peerId] = {
+        ...old, id: item.peerId, name: item.nick || old.name || 'Игрок',
+        host: item.peerId === mesh.getCoordinator(), x: Number.isFinite(old.x) ? old.x : 450,
+        item: old.item || null, inv: Array.isArray(old.inv) ? old.inv : [],
+        color: old.color || (item.peerId === net.selfId ? '#f0a64e' : '#62c8ff')
+      };
+    }
+    net.players = next;
+    net.hostId = mesh.getCoordinator();
+    if (mesh.getCoordinator() === mesh.selfId) {
+      net.roomConfig = net.roomConfig || meshConfigFromNet(net);
+      mesh.emitEvent('room-config', net.roomConfig);
+    }
+    legacyCall('renderLobby');
+    legacyCall('dpRenderChat');
+  }
+  function attachRoomEvents(net, mesh) {
+    net.meshEventUnsubs = [];
+    net.meshEventUnsubs.push(mesh.on('roster', roster => updateMeshRoster(net, mesh, roster)));
+    net.meshEventUnsubs.push(mesh.on('roomClosed', () => {
+      if (net.meshClosing) return;
+      legacyCall('setLobbyStatus', 'Связь с комнатой MeshV2 потеряна.');
+    }));
+    updateMeshRoster(net, mesh, mesh.getRoster());
+  }
+
+  async function createMeshRoomFromUi() {
+    const net = root.DustyPlaneNetwork;
+    const Mesh = root.DustyPlaneMeshV2;
+    const legacy = legacyApi();
+    if (!net || !Mesh || !legacy || typeof root.Peer !== 'function') throw new Error('MeshV2 или сетевой интерфейс игры не загружен.');
+    await legacy.ensurePeerJS();
+    net.nick = legacy.currentNick();
+    net.chatHistory = []; net.chatUnread = 0; net.chatRate = net.chatRate || new Map();
+    legacyCall('dpRenderChat');
+    net.mode = ['free', 'inf', 'sto'].includes(net.mode) ? net.mode : 'free';
+    net.difficulty = ['vez', 'easy', 'normal', 'hard'].includes(net.difficulty) ? net.difficulty : 'normal';
+    const ice = await legacy.resolveIceServers(net.region === 'asia' ? 'asia' : 'eu');
+    net.iceSource = ice.source;
+    const peerOptions = Mesh.createPeerOptions(ice.iceServers);
+    let room = null, peer = null, code = '';
+    try {
+      for (let attempt = 0; attempt < 8; attempt++) {
+        code = legacy.randomCode();
+        peer = new root.Peer(legacy.roomPrefix + code, peerOptions);
+        try {
+          room = await connectRoom({ Mesh, peer, isRoomCreator: true, nick: net.nick, maxPlayers: net.maxPlayers || 4 });
+          break;
+        } catch (error) {
+          try { peer.destroy(); } catch (_) {}
+          peer = null;
+          if (error && (error.type === 'unavailable-id' || /unavailable-id/i.test(error.message || ''))) continue;
+          throw error;
+        }
+      }
+      if (!room) throw new Error('Не удалось подобрать свободный код комнаты.');
+      net.roomCode = code;
+      net.roomConfig = meshConfigFromNet(net);
+      attach({ net, mesh: room });
+      attachRoomEvents(net, room);
+      room.emitEvent('room-config', net.roomConfig);
+      legacy.showOverlay('lobby');
+      legacy.setLobbyStatus('MeshV2: комната создана, ожидаем экипаж.');
+      legacy.renderLobby();
+      return room;
+    } catch (error) {
+      if (room) { try { room.close(); } catch (_) {} }
+      if (peer) { try { peer.destroy(); } catch (_) {} }
+      throw error;
+    }
+  }
+  async function joinMeshRoomFromUi() {
+    const net = root.DustyPlaneNetwork;
+    const Mesh = root.DustyPlaneMeshV2;
+    const legacy = legacyApi();
+    const input = root.document && root.document.getElementById('netCodeInput');
+    const code = String(input && input.value || '').replace(/\D/g, '').slice(0, 6);
+    if (!/^\d{6}$/.test(code)) throw new Error('Код комнаты должен состоять из 6 цифр.');
+    if (!net || !Mesh || !legacy || typeof root.Peer !== 'function') throw new Error('MeshV2 или сетевой интерфейс игры не загружен.');
+    await legacy.ensurePeerJS();
+    net.nick = legacy.currentNick();
+    net.chatHistory = []; net.chatUnread = 0; net.chatRate = net.chatRate || new Map();
+    legacyCall('dpRenderChat');
+    net.region = Number(code) >= 900021 ? 'asia' : 'eu';
+    const ice = await legacy.resolveIceServers(net.region);
+    net.iceSource = ice.source;
+    const peer = new root.Peer(Mesh.createPeerOptions(ice.iceServers));
+    let room = null;
+    try {
+      room = await connectRoom({ Mesh, peer, isRoomCreator: false, roomPeerId: legacy.roomPrefix + code, nick: net.nick, maxPlayers: 10 });
+      net.roomCode = code;
+      net.roomConfig = meshConfigFromNet(net);
+      attach({ net, mesh: room });
+      attachRoomEvents(net, room);
+      room.emitEvent('room-config-request', {});
+      legacy.showOverlay('lobby');
+      legacy.setLobbyStatus('MeshV2: подключено, синхронизируем настройки комнаты.');
+      legacy.renderLobby();
+      return room;
+    } catch (error) {
+      if (room) { try { room.close(); } catch (_) {} }
+      try { peer.destroy(); } catch (_) {}
+      throw error;
+    }
+  }
+  function leaveMeshRoom() {
+    const net = root.DustyPlaneNetwork;
+    const legacy = legacyApi();
+    if (!net || net.role !== 'mesh') return false;
+    const mesh = net.meshRoom, peer = net.peer;
+    net.meshClosing = true;
+    detach(net);
+    if (mesh) { try { mesh.close(); } catch (_) {} }
+    if (peer && !peer.destroyed) { try { peer.destroy(); } catch (_) {} }
+    net.meshClosing = false;
+    if (legacy) legacy.clearNetworkState();
+    if (typeof S !== 'undefined') S = null;
+    if (legacy) { legacy.showOverlay('home'); legacy.setHomeStatus('Вы покинули MeshV2-комнату.'); }
+    return true;
+  }
+  function installUiHooks() {
+    const net = () => root.DustyPlaneNetwork;
+    const legacy = legacyApi();
+    const doc = root.document;
+    if (!legacy) return;
+    if (!doc || root.__dpMeshUiHooksInstalled) return;
+    root.__dpMeshUiHooksInstalled = true;
+    const byId = id => doc.getElementById(id);
+    const createSelect = byId('netCreateProtocol'), joinSelect = byId('netJoinProtocol');
+    const translateProtocolControls = () => {
+      const locale = (ru, en) => legacy.dpChatLocale(ru, en);
+      const joinLabel = doc.querySelector('label[for="netJoinProtocol"]');
+      const createLabel = doc.querySelector('label[for="netCreateProtocol"]');
+      if (joinLabel) joinLabel.textContent = locale('Сетевой режим', 'Network mode');
+      if (createLabel) createLabel.textContent = locale('Сетевой режим', 'Network mode');
+      for (const select of [joinSelect, createSelect]) if (select && select.options.length >= 2) {
+        select.options[0].textContent = locale('Legacy · стандартный', 'Legacy · standard');
+        select.options[1].textContent = locale('MeshV2 · тестовый P2P', 'MeshV2 · experimental P2P');
+      }
+      const joinNote = byId('netJoinProtocolNote'), createNote = byId('netCreateProtocolNote');
+      if (joinNote) joinNote.textContent = locale('Для входа выбери тот же сетевой режим, что использовал создатель комнаты.', 'Choose the same network mode that the room creator selected.');
+      if (createNote) createNote.textContent = locale('MeshV2 — экспериментальная полносвязная сеть. Для теста лучше 2–4 участника.', 'MeshV2 is experimental full-mesh networking. 2–4 players are recommended for testing.');
+    };
+    translateProtocolControls();
+    for (const button of doc.querySelectorAll('.lang')) button.addEventListener('click', () => setTimeout(translateProtocolControls, 0));
+    const createGo = byId('netCreateGo');
+    if (createGo) createGo.addEventListener('click', event => {
+      if (!createSelect || createSelect.value !== 'mesh-v2') return;
+      event.preventDefault(); event.stopImmediatePropagation();
+      const cfg = byId('netCfgMode'), diff = byId('netCfgDiff'), max = byId('netCfgMax'), region = byId('netCfgRegion');
+      const squad = byId('netCfgSquad'), priv = byId('netCfgPrivate');
+      const N = net();
+      N.mode = cfg ? cfg.value : 'free'; N.difficulty = diff ? diff.value : 'normal';
+      N.squad = !!(squad && squad.checked); N.maxPlayers = N.squad ? Math.max(6, Math.min(10, Number(max && max.value) || 6)) : Math.max(2, Math.min(5, Number(max && max.value) || 4));
+      N.region = region && region.value === 'asia' ? 'asia' : 'eu'; N.isPublic = !(priv && priv.checked);
+      N.muteAll = false; N.mutedIds = new Set(); N._try = 0;
+      N.busy = true; legacy.setBusy(true, 'netCreateBtn');
+      legacy.setHomeStatus('Создаём MeshV2-комнату...');
+      createMeshRoomFromUi().catch(error => {
+        console.error('[Dusty MeshV2 create]', error);
+        legacy.clearNetworkState();
+        legacy.showOverlay('home');
+        legacy.setHomeStatus('Не удалось создать MeshV2-комнату: ' + (error.message || 'ошибка сети'));
+      }).finally(() => { N.busy = false; legacy.setBusy(false); });
+    }, true);
+    const joinClick = event => {
+      if (!joinSelect || joinSelect.value !== 'mesh-v2') return;
+      event.preventDefault(); event.stopImmediatePropagation();
+      const N = net(); N.busy = true; legacy.setBusy(true, 'netJoinBtn');
+      legacy.setHomeStatus('Подключаемся к MeshV2-комнате...');
+      joinMeshRoomFromUi().catch(error => {
+        console.error('[Dusty MeshV2 join]', error);
+        legacy.clearNetworkState();
+        legacy.showOverlay('home');
+        legacy.setHomeStatus('Не удалось войти в MeshV2-комнату: ' + (error.message || 'ошибка сети'));
+      }).finally(() => { N.busy = false; legacy.setBusy(false); });
+    };
+    const joinButton = byId('netJoinBtn'); if (joinButton) joinButton.addEventListener('click', joinClick, true);
+    const codeInput = byId('netCodeInput'); if (codeInput) codeInput.addEventListener('keydown', event => { if (event.key === 'Enter' && joinSelect && joinSelect.value === 'mesh-v2') joinClick(event); }, true);
+    const random = byId('netRandomBtn'); if (random) random.addEventListener('click', event => {
+      if (joinSelect && joinSelect.value === 'mesh-v2') { event.preventDefault(); event.stopImmediatePropagation(); legacy.setHomeStatus('Случайный поиск пока доступен только в Legacy. В MeshV2 используй код комнаты.'); }
+    }, true);
+    const startButton = byId('netStartBtn'); if (startButton) startButton.addEventListener('click', event => {
+      const N = net(), mesh = N.meshRoom;
+      if (N.role !== 'mesh') return;
+      event.preventDefault(); event.stopImmediatePropagation();
+      if (!mesh || mesh.getCoordinator() !== mesh.selfId || N.gameStarted || N.busy) return;
+      N.mode = mode ? mode.value : N.mode; N.difficulty = difficulty ? difficulty.value : N.difficulty;
+      N.roomConfig = meshConfigFromNet(N); mesh.emitEvent('room-start', N.roomConfig);
+    }, true);
+    const leave = byId('netLeaveBtn'); if (leave) leave.addEventListener('click', event => { if (net().role === 'mesh') { event.preventDefault(); event.stopImmediatePropagation(); leaveMeshRoom(); } }, true);
+    const form = byId('dpChatForm'); if (form) form.addEventListener('submit', event => {
+      if (net().role !== 'mesh') return;
+      event.preventDefault(); event.stopImmediatePropagation(); sendMeshChat();
+    }, true);
+    const mode = byId('netMode'), difficulty = byId('netDifficulty');
+    const updateConfig = () => {
+      const N = net(), mesh = N.meshRoom;
+      if (!mesh || N.role !== 'mesh' || mesh.getCoordinator() !== mesh.selfId || N.gameStarted) return;
+      N.mode = mode ? mode.value : N.mode; N.difficulty = difficulty ? difficulty.value : N.difficulty;
+      N.roomConfig = meshConfigFromNet(N); mesh.emitEvent('room-config', N.roomConfig);
+    };
+    if (mode) mode.addEventListener('change', updateConfig);
+    if (difficulty) difficulty.addEventListener('change', updateConfig);
+  }
+  function sendMeshChat() {
+    const net = root.DustyPlaneNetwork, mesh = net && net.meshRoom;
+    if (!mesh || net.role !== 'mesh' || !net.selfId) return false;
+    const input = root.document && root.document.getElementById('dpChatInput');
+    const text = legacyCall('dpCleanChatText', input && input.value || '');
+    if (!text) return false;
+    const now = Date.now();
+    if (now - (net.meshChatLastAt || 0) < 500) return false;
+    net.meshChatLastAt = now;
+    const message = { id: `${net.selfId}:${now}:${Math.random().toString(36).slice(2)}`, from: net.selfId, name: net.nick || 'Игрок', text, time: now };
+    legacyCall('dpAddChatMessage', message, true);
+    mesh.emitEvent('chat-message', message);
+    if (input) { input.value = ''; input.focus(); }
+    return true;
+  }
+
+  installWrappers();
+  installUiHooks();
+  return Object.freeze({ attach, detach, applySharedEvent, captureDiscreteState, createBridge, connectRoom, createMeshRoomFromUi, joinMeshRoomFromUi, leaveMeshRoom, sendMeshChat, installWrappers, installUiHooks });
+});
+
+</script>
 </body></html>
