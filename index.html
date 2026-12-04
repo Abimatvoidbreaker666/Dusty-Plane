@@ -7055,17 +7055,14 @@ window.__storyTest={TK,ident,mul32,prepList,w731,lun,eng11,RQ,rqQ,SC,begin,get A
   }
 
   async function boot() {
-    const [threeResult,pixiResult] = await Promise.allSettled([
-      import(CDN.three), import(CDN.pixi)
+    const [pixiResult] = await Promise.allSettled([
+      import(CDN.pixi)
     ]);
-    let THREE = threeResult.status === 'fulfilled' ? threeResult.value : null;
+    const THREE = null;
     let PIXI = pixiResult.status === 'fulfilled' ? pixiResult.value : null;
     let threeOK=false, pixiOK=false;
 
-    if (THREE) {
-      try { await initThree(THREE); threeOK=true; }
-      catch (error) { console.warn('[Dusty Plane graphics] Three.js disabled:',error); state.three=null; }
-    } else console.warn('[Dusty Plane graphics] Three.js CDN import failed:',threeResult.reason);
+    console.info('[Dusty Plane graphics] Three.js disabled by configuration; using Canvas + PixiJS.');
 
     if (PIXI) {
       try { await initPixi(PIXI); pixiOK=true; }
@@ -7827,25 +7824,28 @@ window.__storyTest={TK,ident,mul32,prepList,w731,lun,eng11,RQ,rqQ,SC,begin,get A
       </div>
       <div class="dpd-muted">${isRu()?'Задерживаются игровые пакеты Legacy и MeshV2 (состояния, события и контрольные точки). Сигнализация PeerJS и диагностические ping не затрагиваются.':'Legacy and MeshV2 gameplay packets (state, events and checkpoints) are delayed. PeerJS signaling and diagnostic pings are excluded.'}</div>`;
     parent.appendChild(box);
+    const get = suffix => box.querySelector('#' + idPrefix + suffix);
     const sync = () => {
       const cfg = readCfg();
-      $(idPrefix+'Enabled').checked = cfg.enabled;
-      $(idPrefix+'Delay').value = cfg.delay;
-      $(idPrefix+'Jitter').value = cfg.jitter;
-      $(idPrefix+'Loss').value = cfg.loss;
+      get('Enabled').checked = cfg.enabled;
+      get('Delay').value = cfg.delay;
+      get('Jitter').value = cfg.jitter;
+      get('Loss').value = cfg.loss;
     };
     const change = () => {
       lagCfg = {
-        enabled: $(idPrefix+'Enabled').checked,
-        delay: Math.max(0, Math.min(5000, Number($(idPrefix+'Delay').value) || 0)),
-        jitter: Math.max(0, Math.min(2000, Number($(idPrefix+'Jitter').value) || 0)),
-        loss: Math.max(0, Math.min(50, Number($(idPrefix+'Loss').value) || 0))
+        enabled: get('Enabled').checked,
+        delay: Math.max(0, Math.min(5000, Number(get('Delay').value) || 0)),
+        jitter: Math.max(0, Math.min(2000, Number(get('Jitter').value) || 0)),
+        loss: Math.max(0, Math.min(50, Number(get('Loss').value) || 0))
       };
       saveCfg();
       noteEvent('lag-config', JSON.stringify(lagCfg));
       render();
     };
-    [idPrefix+'Enabled',idPrefix+'Delay',idPrefix+'Jitter',idPrefix+'Loss'].forEach(id => $(id).addEventListener('change', change));
+    ['Enabled', 'Delay', 'Jitter', 'Loss'].forEach(suffix => {
+      get(suffix).addEventListener('change', change);
+    });
     sync();
     return { sync };
   }
