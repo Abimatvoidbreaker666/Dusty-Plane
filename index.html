@@ -84,6 +84,7 @@ canvas{touch-action:manipulation}
 .net-desc{font-size:.88rem;opacity:.86;margin:0 0 4px}
 .net-label{display:block;font-size:.75rem;font-weight:700;color:#ffcc83;margin:5px 0 5px}
 #netOverlay input,#netOverlay select{display:block;box-sizing:border-box;width:100%;min-width:0;margin:0;padding:10px 12px;border-radius:8px;border:1px solid rgba(255,179,71,.35);background:#111725;color:#fff;font:inherit;outline:none}
+#netOverlay [hidden]{display:none!important}
 #netOverlay input:focus,#netOverlay select:focus{border-color:#ffb347;box-shadow:0 0 0 2px rgba(255,179,71,.12)}
 .net-actions{display:flex;gap:8px}
 #netOverlay button{cursor:pointer}
@@ -465,8 +466,17 @@ html:not(.dp-net) #dpChatRoot{display:none!important}
    2) Добавьте НОВУЮ запись в НАЧАЛО GAME_CHANGELOG: v, date, title и items (ru и en).
    Окно со списком изменений открывается у игрока один раз после обновления.
    ===================================================================== */
-window.GAME_VERSION = '1.4.3';
+window.GAME_VERSION = '1.4.4';
 window.GAME_CHANGELOG = [
+  { v: '1.4.4', date: '2026-12-05',
+    title: { ru: 'Блокировка Legacy вне режима разработчика', en: 'Legacy locked outside Developer Mode' },
+    items: {
+      ru: ['Исправлено отображение скрытых элементов выбора сетевой архитектуры.',
+           'Legacy заблокирован и принудительно заменяется на MeshV2 при выключенном режиме разработчика.',
+           'Проверка режима добавлена непосредственно перед созданием и подключением к комнате.'],
+      en: ['Fixed hidden protocol selector controls remaining visible.',
+           'Legacy is disabled and forced to MeshV2 while Developer Mode is off.',
+           'Added a policy check immediately before creating or joining a room.'] } },
   { v: '1.4.3', date: '2026-12-05',
     title: { ru: 'MeshV2 по умолчанию', en: 'MeshV2 default networking' },
     items: {
@@ -9754,11 +9764,21 @@ window.__storyTest={TK,ident,mul32,prepList,w731,lun,eng11,RQ,rqQ,SC,begin,get A
         if (!select) continue;
         const label = doc.querySelector(`label[for="${select.id}"]`);
         const note = byId(noteId);
+        const legacyOption = Array.from(select.options).find(option => option.value === 'legacy');
         if (!allowLegacy) select.value = 'mesh-v2';
+        if (legacyOption) legacyOption.disabled = !allowLegacy;
+        select.disabled = !allowLegacy;
         if (label) label.hidden = !allowLegacy;
         select.hidden = !allowLegacy;
         if (note) note.hidden = !allowLegacy;
       }
+    };
+    const effectiveProtocol = select => {
+      if (!developerModeEnabled()) {
+        if (select) select.value = 'mesh-v2';
+        return 'mesh-v2';
+      }
+      return select ? select.value : 'mesh-v2';
     };
     syncProtocolAccess();
     doc.addEventListener('change', event => {
@@ -9770,7 +9790,7 @@ window.__storyTest={TK,ident,mul32,prepList,w731,lun,eng11,RQ,rqQ,SC,begin,get A
     for (const button of doc.querySelectorAll('.lang')) button.addEventListener('click', () => setTimeout(() => { translateProtocolControls(); syncProtocolAccess(); }, 0));
     const createGo = byId('netCreateGo');
     if (createGo) createGo.addEventListener('click', event => {
-      if (!createSelect || createSelect.value !== 'mesh-v2') return;
+      if (effectiveProtocol(createSelect) !== 'mesh-v2') return;
       event.preventDefault(); event.stopImmediatePropagation();
       const cfg = byId('netCfgMode'), diff = byId('netCfgDiff'), max = byId('netCfgMax'), region = byId('netCfgRegion');
       const squad = byId('netCfgSquad'), priv = byId('netCfgPrivate');
@@ -9789,7 +9809,7 @@ window.__storyTest={TK,ident,mul32,prepList,w731,lun,eng11,RQ,rqQ,SC,begin,get A
       }).finally(() => { N.busy = false; legacy.setBusy(false); });
     }, true);
     const joinClick = event => {
-      if (!joinSelect || joinSelect.value !== 'mesh-v2') return;
+      if (effectiveProtocol(joinSelect) !== 'mesh-v2') return;
       event.preventDefault(); event.stopImmediatePropagation();
       const N = net(); N.busy = true; legacy.setBusy(true, 'netJoinBtn');
       legacy.setHomeStatus('Подключаемся к MeshV2-комнате...');
@@ -9801,9 +9821,9 @@ window.__storyTest={TK,ident,mul32,prepList,w731,lun,eng11,RQ,rqQ,SC,begin,get A
       }).finally(() => { N.busy = false; legacy.setBusy(false); });
     };
     const joinButton = byId('netJoinBtn'); if (joinButton) joinButton.addEventListener('click', joinClick, true);
-    const codeInput = byId('netCodeInput'); if (codeInput) codeInput.addEventListener('keydown', event => { if (event.key === 'Enter' && joinSelect && joinSelect.value === 'mesh-v2') joinClick(event); }, true);
+    const codeInput = byId('netCodeInput'); if (codeInput) codeInput.addEventListener('keydown', event => { if (event.key === 'Enter' && effectiveProtocol(joinSelect) === 'mesh-v2') joinClick(event); }, true);
     const random = byId('netRandomBtn'); if (random) random.addEventListener('click', event => {
-      if (joinSelect && joinSelect.value === 'mesh-v2') { event.preventDefault(); event.stopImmediatePropagation(); legacy.setHomeStatus('Случайный поиск пока доступен только в Legacy. В MeshV2 используй код комнаты.'); }
+      if (effectiveProtocol(joinSelect) === 'mesh-v2') { event.preventDefault(); event.stopImmediatePropagation(); legacy.setHomeStatus('Случайный поиск пока доступен только в Legacy. В MeshV2 используй код комнаты.'); }
     }, true);
     const startButton = byId('netStartBtn'); if (startButton) startButton.addEventListener('click', event => {
       const N = net(), mesh = N.meshRoom;
