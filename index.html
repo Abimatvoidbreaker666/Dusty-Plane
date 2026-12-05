@@ -374,7 +374,7 @@ html:not(.dp-net) #dpChatRoot{display:none!important}
       </div>
       <div id="netPaneJoin">
         <label class="net-label" for="netJoinProtocol">Сетевой режим</label>
-        <select id="netJoinProtocol"><option value="legacy" selected>Legacy · стандартный</option><option value="mesh-v2">MeshV2 · тестовый P2P</option></select>
+        <select id="netJoinProtocol"><option value="legacy">Legacy · стандартный</option><option value="mesh-v2" selected>MeshV2 · тестовый P2P</option></select>
         <div id="netJoinProtocolNote" class="net-footnote">Для входа выбери тот же сетевой режим, что использовал создатель комнаты.</div>
         <label class="net-label" for="netCodeInput">Код комнаты</label>
         <div class="net-join-row">
@@ -386,7 +386,7 @@ html:not(.dp-net) #dpChatRoot{display:none!important}
       </div>
       <div id="netPaneCreate" hidden>
         <label class="net-label" for="netCreateProtocol">Сетевой режим</label>
-        <select id="netCreateProtocol"><option value="legacy" selected>Legacy · стандартный</option><option value="mesh-v2">MeshV2 · тестовый P2P</option></select>
+        <select id="netCreateProtocol"><option value="legacy">Legacy · стандартный</option><option value="mesh-v2" selected>MeshV2 · тестовый P2P</option></select>
         <div id="netCreateProtocolNote" class="net-footnote">MeshV2 — экспериментальная полносвязная сеть. Для теста лучше 2–4 участника.</div>
         <div class="net-form-grid">
           <div><label class="net-label" for="netCfgMode">Режим рейса</label>
@@ -7256,6 +7256,12 @@ window.__storyTest={TK,ident,mul32,prepList,w731,lun,eng11,RQ,rqQ,SC,begin,get A
 
     document.body.appendChild(toggle);
 
+    const trafficQuick = document.createElement('div');
+    trafficQuick.id = 'dpTrafficQuick';
+    trafficQuick.style.cssText = 'display:none;position:fixed;right:14px;bottom:62px;z-index:999998;gap:6px;align-items:center;padding:7px;border:1px solid #64748b;border-radius:10px;background:#111827;color:#fff;font:12px system-ui,sans-serif;box-shadow:0 5px 20px #0008';
+    trafficQuick.innerHTML = '<span id="dpTrafficQuickStatus" aria-live="polite">Traffic</span><button id="dpTrafficQuickStart" type="button">● REC</button><button id="dpTrafficQuickStop" type="button" disabled>■ STOP</button>';
+    document.body.appendChild(trafficQuick);
+
     panel = document.createElement('div');
     panel.id = 'dpDevPanel';
     panel.style.cssText = `
@@ -7912,6 +7918,9 @@ window.__storyTest={TK,ident,mul32,prepList,w731,lun,eng11,RQ,rqQ,SC,begin,get A
     $('dpdExport').addEventListener('click', exportRecording);
     $('dpdClear').addEventListener('click', clearRecording);
     $('dpdProfilerOn').addEventListener('change', () => { state.profilerOn = $('dpdProfilerOn').checked; });
+    const quickStart = $('dpTrafficQuickStart'), quickStop = $('dpTrafficQuickStop');
+    if (quickStart) quickStart.addEventListener('click', startRecording);
+    if (quickStop) quickStop.addEventListener('click', stopRecording);
     state.ui = root;
     updateVisibility();
   }
@@ -7919,6 +7928,13 @@ window.__storyTest={TK,ident,mul32,prepList,w731,lun,eng11,RQ,rqQ,SC,begin,get A
   function updateVisibility() {
     const active = devEnabled();
     if (state.ui) state.ui.style.display = active ? 'block' : 'none';
+    const quick = $('dpTrafficQuick');
+    if (quick) quick.style.display = active ? 'flex' : 'none';
+    const quickStart = $('dpTrafficQuickStart'), quickStop = $('dpTrafficQuickStop');
+    const quickStatus = $('dpTrafficQuickStatus');
+    if (quickStart) quickStart.disabled = state.recording;
+    if (quickStop) quickStop.disabled = !state.recording;
+    if (quickStatus) quickStatus.textContent = state.recording ? (isRu() ? 'Запись…' : 'Recording…') : (isRu() ? 'Трафик' : 'Traffic');
     if ($('dpLagCreate')) $('dpLagCreate').hidden = !active;
     if (window.__dpLagRoomControls) window.__dpLagRoomControls.sync();
   }
@@ -7928,18 +7944,20 @@ window.__storyTest={TK,ident,mul32,prepList,w731,lun,eng11,RQ,rqQ,SC,begin,get A
     noteEvent('recording-start', `role=${window.DustyPlaneNetwork?.role || 'off'}`);
     $('dpdStart').disabled = true; $('dpdStop').disabled = false; $('dpdExport').disabled = true;
     $('dpdStatus').textContent = isRu() ? 'Запись…' : 'Recording…';
+    updateVisibility();
   }
   function stopRecording() {
     if (!state.recording) return;
     state.recording = false; noteEvent('recording-stop', `${state.samples.length} samples`);
     $('dpdStart').disabled = false; $('dpdStop').disabled = true; $('dpdExport').disabled = !state.samples.length;
     $('dpdStatus').textContent = isRu() ? `Готово · ${state.samples.length} точек` : `Done · ${state.samples.length} samples`;
+    updateVisibility();
     render();
   }
   function clearRecording() {
     state.recording = false; state.samples = []; state.liveSamples = []; state.events = [];
     $('dpdStart').disabled = false; $('dpdStop').disabled = true; $('dpdExport').disabled = true;
-    $('dpdStatus').textContent = isRu() ? 'Ожидание' : 'Idle'; render();
+    $('dpdStatus').textContent = isRu() ? 'Ожидание' : 'Idle'; updateVisibility(); render();
   }
   function exportRecording() {
     const report = {
@@ -9599,7 +9617,8 @@ window.__storyTest={TK,ident,mul32,prepList,w731,lun,eng11,RQ,rqQ,SC,begin,get A
     const net = root.DustyPlaneNetwork;
     const Mesh = root.DustyPlaneMeshV2;
     const legacy = legacyApi();
-    if (!net || !Mesh || !legacy || typeof root.Peer !== 'function') throw new Error('MeshV2 или сетевой интерфейс игры не загружен.');
+    if (!net || !Mesh || !legacy) throw new Error('MeshV2 или сетевой интерфейс игры не загружен.');
+    // PeerJS is intentionally lazy-loaded here; do not require root.Peer before ensurePeerJS().
     await legacy.ensurePeerJS();
     net.nick = legacy.currentNick();
     net.chatHistory = []; net.chatUnread = 0; net.chatRate = net.chatRate || new Map();
@@ -9647,7 +9666,8 @@ window.__storyTest={TK,ident,mul32,prepList,w731,lun,eng11,RQ,rqQ,SC,begin,get A
     const input = root.document && root.document.getElementById('netCodeInput');
     const code = String(input && input.value || '').replace(/\D/g, '').slice(0, 6);
     if (!/^\d{6}$/.test(code)) throw new Error('Код комнаты должен состоять из 6 цифр.');
-    if (!net || !Mesh || !legacy || typeof root.Peer !== 'function') throw new Error('MeshV2 или сетевой интерфейс игры не загружен.');
+    if (!net || !Mesh || !legacy) throw new Error('MeshV2 или сетевой интерфейс игры не загружен.');
+    // PeerJS is intentionally lazy-loaded here; do not require root.Peer before ensurePeerJS().
     await legacy.ensurePeerJS();
     net.nick = legacy.currentNick();
     net.chatHistory = []; net.chatUnread = 0; net.chatRate = net.chatRate || new Map();
@@ -9713,7 +9733,30 @@ window.__storyTest={TK,ident,mul32,prepList,w731,lun,eng11,RQ,rqQ,SC,begin,get A
       if (createNote) createNote.textContent = locale('MeshV2 — экспериментальная полносвязная сеть. Для теста лучше 2–4 участника.', 'MeshV2 is experimental full-mesh networking. 2–4 players are recommended for testing.');
     };
     translateProtocolControls();
-    for (const button of doc.querySelectorAll('.lang')) button.addEventListener('click', () => setTimeout(translateProtocolControls, 0));
+    const developerModeEnabled = () => {
+      try { return root.localStorage.getItem('dpDeveloperModeEnabled') === '1'; }
+      catch (_) { return false; }
+    };
+    const syncProtocolAccess = () => {
+      const allowLegacy = developerModeEnabled();
+      for (const [select, noteId] of [[joinSelect, 'netJoinProtocolNote'], [createSelect, 'netCreateProtocolNote']]) {
+        if (!select) continue;
+        const label = doc.querySelector(`label[for="${select.id}"]`);
+        const note = byId(noteId);
+        if (!allowLegacy) select.value = 'mesh-v2';
+        if (label) label.hidden = !allowLegacy;
+        select.hidden = !allowLegacy;
+        if (note) note.hidden = !allowLegacy;
+      }
+    };
+    syncProtocolAccess();
+    doc.addEventListener('change', event => {
+      if (event.target && event.target.id === 'dpDevCheckbox') syncProtocolAccess();
+    });
+    root.addEventListener('storage', event => {
+      if (event.key === 'dpDeveloperModeEnabled') syncProtocolAccess();
+    });
+    for (const button of doc.querySelectorAll('.lang')) button.addEventListener('click', () => setTimeout(() => { translateProtocolControls(); syncProtocolAccess(); }, 0));
     const createGo = byId('netCreateGo');
     if (createGo) createGo.addEventListener('click', event => {
       if (!createSelect || createSelect.value !== 'mesh-v2') return;
