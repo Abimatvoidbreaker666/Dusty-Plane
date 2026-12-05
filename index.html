@@ -6829,9 +6829,9 @@ window.__storyTest={TK,ident,mul32,prepList,w731,lun,eng11,RQ,rqQ,SC,begin,get A
     'Наклон модели при ходьбе':'Tilt the character while walking',
     'Пыль из-под ног при движении':'Foot dust while moving',
     'Подготовка графических модулей…':'Preparing graphics modules…',
-    'Графические эффекты активны: Three.js + PixiJS.':'Graphics effects active: Three.js + PixiJS.',
-    'Three.js включён; PixiJS недоступен.':'Three.js is active; PixiJS is unavailable.',
-    'PixiJS включён; Three.js недоступен.':'PixiJS is active; Three.js is unavailable.',
+    'Графические эффекты активны: Canvas 2D.':'Graphics effects active: Canvas 2D.',
+    'Three.js включён; Canvas 2D недоступен.':'Three.js is active; Canvas 2D is unavailable.',
+    'Canvas 2D включён; Three.js недоступен.':'Canvas 2D is active; Three.js is unavailable.',
     'Внешние графические библиотеки недоступны. Игра работает на базовом Canvas.':'External graphics libraries are unavailable. The game is using its base Canvas renderer.',
     'WebGL недоступен — экранные эффекты отключены.':'WebGL is unavailable — screen effects are disabled.',
     'Автоподстройка снизила качество до низкого.':'Automatic quality adjustment lowered graphics to Low.',
@@ -6979,20 +6979,34 @@ window.__storyTest={TK,ident,mul32,prepList,w731,lun,eng11,RQ,rqQ,SC,begin,get A
   }
 
   const random = (min, max) => min + Math.random() * (max - min);
-  function initPixi(PIXI) {
-    const app = new PIXI.Application();
-    return app.init({ width: W, height: H, backgroundAlpha: 0, antialias: true, autoDensity: false, resolution: currentProfile.ratio, autoStart: false })
-      .then(() => {
-        app.canvas.className = 'dp-pixi-layer';
-        app.canvas.setAttribute('aria-hidden', 'true');
-        app.canvas.style.pointerEvents = 'none';
-        host.appendChild(app.canvas);
-        const graphics = new PIXI.Graphics();
-        app.stage.addChild(graphics);
-        state.pixi = app;
-        state.graphics = graphics;
-        state.PIXI = PIXI;
-      });
+  function initCanvasEffects() {
+    // Optional effects use a transparent Canvas 2D layer. Avoid creating a
+    // second WebGL context: Firefox/driver context loss must not affect gameplay.
+    const canvas = document.createElement('canvas');
+    canvas.className = 'dp-pixi-layer';
+    canvas.setAttribute('aria-hidden', 'true');
+    canvas.style.pointerEvents = 'none';
+    const resolution = currentProfile.ratio;
+    canvas.width = Math.round(W * resolution);
+    canvas.height = Math.round(H * resolution);
+    host.appendChild(canvas);
+    const graphics = canvas.getContext('2d', { alpha: true, desynchronized: true });
+    if (!graphics) {
+      canvas.remove();
+      throw new Error('2d-context-unavailable');
+    }
+    state.pixi = {
+      canvas,
+      renderer: {
+        resolution,
+        resize(width, height) {
+          canvas.width = Math.round(width * this.resolution);
+          canvas.height = Math.round(height * this.resolution);
+        }
+      },
+      render() {}
+    };
+    state.graphics = graphics;
   }
 
   const particles = [];
@@ -7011,9 +7025,16 @@ window.__storyTest={TK,ident,mul32,prepList,w731,lun,eng11,RQ,rqQ,SC,begin,get A
   function drawPixi(dt, game) {
     const app = state.pixi, g = state.graphics;
     if (!app || !g) return;
-    g.clear();
-    if (!settings.particles) { particles.length = 0; app.render(); return; }
+    const resolution = app.renderer.resolution || 1;
+    g.setTransform(resolution, 0, 0, resolution, 0, 0);
+    g.clearRect(0, 0, W, H);
+    if (!settings.particles) { particles.length = 0; return; }
 
+    const colorHex = color => '#' + Number(color).toString(16).padStart(6, '0');
+    const circle = (x, y, radius, color, alpha) => {
+      g.globalAlpha = alpha; g.fillStyle = colorHex(color);
+      g.beginPath(); g.arc(x, y, radius, 0, Math.PI * 2); g.fill();
+    };
     ambientClock += dt * (game.playing ? 5 : 2.4);
     while (ambientClock >= 1) { ambientClock -= 1; emit('dust', random(10,W-10), random(15,H-15)); }
 
@@ -7027,20 +7048,18 @@ window.__storyTest={TK,ident,mul32,prepList,w731,lun,eng11,RQ,rqQ,SC,begin,get A
       sparkClock += dt * currentProfile.emberRate * fires.length;
       while (smokeClock >= 1) { smokeClock -= 1; const f=fires[Math.floor(Math.random()*fires.length)]; emit('smoke', f.x+random(-9,9), f.y+random(-7,8)); }
       while (sparkClock >= 1) { sparkClock -= 1; const f=fires[Math.floor(Math.random()*fires.length)]; emit('ember', f.x+random(-12,12), f.y+random(-3,8)); }
-      // Concentric translucent circles form a cheap 2D light halo behind each fire.
       for (const f of fires) {
-        g.circle(f.x, f.y, 54).fill({ color: 0xff6a2b, alpha: .035 });
-        g.circle(f.x, f.y, 31).fill({ color: 0xff8738, alpha: .055 });
-        g.circle(f.x, f.y, 15).fill({ color: 0xffc060, alpha: .045 });
+        circle(f.x, f.y, 54, 0xff6a2b, .035);
+        circle(f.x, f.y, 31, 0xff8738, .055);
+        circle(f.x, f.y, 15, 0xffc060, .045);
       }
     }
     if (game.sparks && game.playing) {
       for (let i=0;i<2;i++) emit('spark', random(300,650), random(110,260));
     }
-    // Existing cabin lamps receive a restrained soft halo without replacing their 2D sprites.
     for (const lamp of (game.lights || [])) {
-      g.circle(lamp.x, lamp.y, 25).fill({ color: 0xffe8ad, alpha: .035 });
-      g.circle(lamp.x, lamp.y, 12).fill({ color: 0xfff0c8, alpha: .045 });
+      circle(lamp.x, lamp.y, 25, 0xffe8ad, .035);
+      circle(lamp.x, lamp.y, 12, 0xfff0c8, .045);
     }
 
     for (let i=particles.length-1;i>=0;i--) {
@@ -7049,10 +7068,15 @@ window.__storyTest={TK,ident,mul32,prepList,w731,lun,eng11,RQ,rqQ,SC,begin,get A
       p.x+=p.vx*dt; p.y+=p.vy*dt; p.size=Math.max(.3,p.size+p.growth*dt);
       const fade=Math.min(1,(p.life-p.age)/Math.min(.35,p.life*.45));
       const alpha=p.alpha*fade;
-      if (p.kind==='rain') g.moveTo(p.x,p.y).lineTo(p.x+p.vx*.035,p.y- p.size).stroke({ width: 1.2, color: p.color, alpha });
-      else g.circle(p.x,p.y,p.size).fill({ color: p.color, alpha });
+      g.globalAlpha = alpha;
+      g.strokeStyle = colorHex(p.color); g.fillStyle = colorHex(p.color);
+      if (p.kind==='rain') {
+        g.lineWidth = 1.2; g.beginPath(); g.moveTo(p.x,p.y); g.lineTo(p.x+p.vx*.035,p.y-p.size); g.stroke();
+      } else {
+        g.beginPath(); g.arc(p.x,p.y,p.size,0,Math.PI*2); g.fill();
+      }
     }
-    app.render();
+    g.globalAlpha = 1;
   }
 
   function renderThree(dt) {
@@ -7076,22 +7100,15 @@ window.__storyTest={TK,ident,mul32,prepList,w731,lun,eng11,RQ,rqQ,SC,begin,get A
   }
 
   async function boot() {
-    const [pixiResult] = await Promise.allSettled([
-      import(CDN.pixi)
-    ]);
-    const THREE = null;
-    let PIXI = pixiResult.status === 'fulfilled' ? pixiResult.value : null;
-    let threeOK=false, pixiOK=false;
+    const threeOK = false;
+    let canvasEffectsOK = false;
+    console.info('[Dusty Plane graphics] Three.js disabled by configuration; using Canvas 2D effects.');
 
-    console.info('[Dusty Plane graphics] Three.js disabled by configuration; using Canvas + PixiJS.');
-
-    if (PIXI) {
-      try { await initPixi(PIXI); pixiOK=true; }
-      catch (error) { console.warn('[Dusty Plane graphics] PixiJS disabled:',error); state.pixi=null; state.graphics=null; }
-    } else console.warn('[Dusty Plane graphics] PixiJS CDN import failed:',pixiResult.reason);
+    try { initCanvasEffects(); canvasEffectsOK = true; }
+    catch (error) { console.warn('[Dusty Plane graphics] Canvas effects disabled:', error); state.pixi = null; state.graphics = null; }
 
     state.disposed=false;
-    window.DPGraphics.ready=threeOK||pixiOK;
+    window.DPGraphics.ready=canvasEffectsOK;
     window.DPGraphics.frame=(dt,game={})=>{
       if (state.disposed) return;
       const delta=Math.min(.05,Math.max(0,Number(dt)||0));
@@ -7101,9 +7118,7 @@ window.__storyTest={TK,ident,mul32,prepList,w731,lun,eng11,RQ,rqQ,SC,begin,get A
       if (state.pixi) drawPixi(delta,game);
     };
     applyQuality();
-    if (threeOK && pixiOK) setStatus('Графические эффекты активны: Three.js + PixiJS.','Graphics effects active: Three.js + PixiJS.');
-    else if (threeOK) setStatus('Three.js включён; PixiJS недоступен.','Three.js is active; PixiJS is unavailable.');
-    else if (pixiOK) setStatus('PixiJS включён; Three.js недоступен.','PixiJS is active; Three.js is unavailable.');
+    if (canvasEffectsOK) setStatus('Графические эффекты активны: Canvas 2D.','Graphics effects active: Canvas 2D.');
     else setStatus('Внешние графические библиотеки недоступны. Игра работает на базовом Canvas.','External graphics libraries are unavailable. The game is using its base Canvas renderer.');
   }
 
@@ -9727,6 +9742,13 @@ window.__storyTest={TK,ident,mul32,prepList,w731,lun,eng11,RQ,rqQ,SC,begin,get A
     net.meshClosing = false;
     if (legacy) legacy.clearNetworkState();
     if (typeof S !== 'undefined') S = null;
+    // Restore the same base UI state as the Legacy leave-room path.
+    const menu = root.document && root.document.getElementById('menu');
+    if (menu) menu.style.display = 'flex';
+    const pad = root.document && root.document.getElementById('pad');
+    if (pad) pad.classList.remove('on');
+    const hud = root.document && root.document.getElementById('netHud');
+    if (hud) hud.style.display = 'none';
     if (legacy) { legacy.showOverlay('home'); legacy.setHomeStatus('Вы покинули MeshV2-комнату.'); }
     return true;
   }
