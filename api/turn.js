@@ -84,12 +84,17 @@ function applyHeaders(req, res) {
     ? req.headers.origin.trim()
     : '';
 
-  if (!origin) return true;
+  if (!origin) {
+    // Same-origin browser GET requests may omit Origin. Accept only an
+    // explicit Fetch Metadata same-origin signal in that case.
+    return String((req.headers || {})['sec-fetch-site'] || '').toLowerCase() === 'same-origin';
+  }
   if (!getAllowedOrigins().has(origin)) return false;
 
   res.setHeader('Access-Control-Allow-Origin', origin);
   res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Accept, Content-Type');
+  // This endpoint is a read-only GET and does not need a request body.
+  res.setHeader('Access-Control-Allow-Headers', 'Accept');
   res.setHeader('Access-Control-Max-Age', '86400');
   return true;
 }
@@ -145,11 +150,36 @@ module.exports = async function handler(req, res) {
     return res.status(403).json({ error: 'Origin not allowed.' });
   }
 
-  if (req.method === 'OPTIONS') return res.status(204).end();
+  if (req.method === 'OPTIONS') {
+    const headers = req.headers || {};
+    const requestedMethod = String(headers['access-control-request-method'] || '').toUpperCase();
+    const requestedHeaders = String(headers['access-control-request-headers'] || '')
+      .split(',')
+      .map((header) => header.trim().toLowerCase())
+      .filter(Boolean);
+
+    if (requestedMethod !== 'GET' || requestedHeaders.some((header) => header !== 'accept')) {
+      res.setHeader('Allow', 'GET, OPTIONS');
+      return res.status(405).json({ error: 'Unsupported CORS preflight request.' });
+    }
+    return res.status(204).end();
+  }
 
   if (req.method !== 'GET') {
     res.setHeader('Allow', 'GET, OPTIONS');
     return res.status(405).json({ error: 'Method not allowed.' });
+  }
+
+  const headers = req.headers || {};
+  const contentType = String(headers['content-type'] || '').trim();
+  const contentLength = String(headers['content-length'] || '').trim();
+  const hasBody = (contentLength !== '' && contentLength !== '0') ||
+    Boolean(headers['transfer-encoding']) ||
+    (req.body !== undefined && req.body !== null &&
+      !(typeof req.body === 'string' && req.body.length === 0));
+
+  if (contentType || hasBody) {
+    return res.status(415).json({ error: 'This endpoint accepts GET requests without a body.' });
   }
 
   const rawRegion = req.query && req.query.region;
