@@ -100,8 +100,10 @@ function cleanIceServers(entries) {
   return entries.flatMap((entry) => {
     if (!entry || typeof entry !== 'object') return [];
 
-    const rawUrls = entry.urls || entry.url;
-    const urls = typeof rawUrls === 'string'
+    const rawUrls = Array.isArray(entry.urls) && entry.urls.length === 0
+      ? entry.url
+      : entry.urls || entry.url;
+    const urls = typeof rawUrls === 'string' && rawUrls.length <= 2048
       ? rawUrls
       : Array.isArray(rawUrls) &&
         rawUrls.length > 0 &&
