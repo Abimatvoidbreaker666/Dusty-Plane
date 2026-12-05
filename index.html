@@ -9548,11 +9548,12 @@ window.__storyTest={TK,ident,mul32,prepList,w731,lun,eng11,RQ,rqQ,SC,begin,get A
       peer: o.peer, isRoomCreator: !!o.isRoomCreator, roomPeerId: o.roomPeerId,
       nick: o.nick || 'Player', maxPlayers: o.maxPlayers || 10
     });
-    let offReady = () => {}, offRejected = () => {};
+    let offReady = () => {}, offRejected = () => {}, offPeerError = () => {};
     let timer = null;
     const ready = new Promise((resolve, reject) => {
       offReady = room.on('ready', resolve);
       offRejected = room.on('rejected', reason => reject(new Error(`Room rejected: ${reason}`)));
+      offPeerError = room.on('error', error => reject(error instanceof Error ? error : new Error(String(error && (error.message || error.type) || error))));
       timer = setTimeout(() => reject(new Error('Mesh room handshake timeout.')), Number(o.timeoutMs) || 15000);
     });
     try {
@@ -9564,7 +9565,7 @@ window.__storyTest={TK,ident,mul32,prepList,w731,lun,eng11,RQ,rqQ,SC,begin,get A
       throw error;
     } finally {
       if (timer) clearTimeout(timer);
-      offReady(); offRejected();
+      offReady(); offRejected(); offPeerError();
     }
   }
 
@@ -9917,11 +9918,11 @@ window.__storyTest={TK,ident,mul32,prepList,w731,lun,eng11,RQ,rqQ,SC,begin,get A
     ERROR_009: { ru: 'Неизвестная ошибка сетевого подключения', en: 'Unknown network connection error' }
   });
   const logs = [];
-  let viewer = null, filter = 'all', lastStatusKey = '', lastStatusAt = 0;
+  let viewer = null, filter = 'all', lastStatusKey = '', lastStatusAt = 0, lastReportKey = '', lastReportAt = 0;
   const isRu = () => (document.documentElement.lang || 'ru').toLowerCase().startsWith('ru');
   const devEnabled = () => { try { return localStorage.getItem(DEV_KEY) === '1'; } catch (_) { return false; } };
   const messageOf = value => {
-    if (value instanceof Error) return value.message || value.name || 'Unknown error';
+    if (value instanceof Error) return (value.type ? String(value.type) + ': ' : '') + (value.message || value.name || 'Unknown error');
     if (typeof value === 'string') return value;
     try { return JSON.stringify(value); } catch (_) { return String(value); }
   };
@@ -9950,7 +9951,7 @@ window.__storyTest={TK,ident,mul32,prepList,w731,lun,eng11,RQ,rqQ,SC,begin,get A
       message: code && catalog[code] ? (isRu() ? catalog[code].ru : catalog[code].en) : redact(details.message || ''),
       operation: redact(details.operation || '—'), transport: redact(details.transport || '—'),
       region: redact(details.region || (window.DustyPlaneNetwork && window.DustyPlaneNetwork.region) || '—'),
-      source: redact(details.source || 'network'), detail: redact(details.detail || '')
+      source: redact(details.source || 'network'), detail: redact(details.detail || (code ? details.message : '') || '')
     };
     logs.push(entry);
     if (logs.length > MAX_LOGS) logs.splice(0, logs.length - MAX_LOGS);
@@ -9959,6 +9960,11 @@ window.__storyTest={TK,ident,mul32,prepList,w731,lun,eng11,RQ,rqQ,SC,begin,get A
   }
   function report(code, details) {
     if (!catalog[code]) code = 'ERROR_009';
+    details = details || {};
+    const duplicateKey = code + ':' + String(details.message || details.detail || '');
+    const now = Date.now();
+    if (duplicateKey === lastReportKey && now - lastReportAt < 1200) return null;
+    lastReportKey = duplicateKey; lastReportAt = now;
     return add('ERROR', code, details);
   }
   function capture(error, context) {
@@ -9968,7 +9974,7 @@ window.__storyTest={TK,ident,mul32,prepList,w731,lun,eng11,RQ,rqQ,SC,begin,get A
     return report(code, {
       operation: context.operation, transport: context.transport, region: context.region,
       source: context.source, message: messageOf(error),
-      detail: error && error.stack ? String(error.stack).split('\n').slice(0,5).join('\n') : ''
+      detail: [messageOf(error), error && error.stack ? String(error.stack).split('\n').slice(0,5).join('\n') : ''].filter(Boolean).join('\n')
     });
   }
   function captureStatus(node) {
