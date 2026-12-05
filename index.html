@@ -2991,6 +2991,7 @@ requestAnimationFrame(loop);
       throw lastError || new Error('unavailable-id');
     } catch (err) {
       console.error('[Dusty net create]', err);
+      window.DPErrorLibrary?.capture(err, { operation: 'create-room', transport: 'legacy' });
       clearNetworkState(); showOverlay('home');
       if (err && err.message === 'peerjs-load') setHomeStatus('Не удалось подключиться к сети. Проверь интернет и попробуй ещё раз.');
       else if (err && err.message === 'timeout') setHomeStatus('Сервер не ответил вовремя. Попробуй ещё раз.');
@@ -3047,6 +3048,7 @@ requestAnimationFrame(loop);
       conn.on('error', err => { console.warn('[Dusty net guest]', err); if (NET.role === 'guest') setLobbyStatus('Ошибка сети: {error}', { error: err.message || 'неизвестная ошибка' }); });
     } catch (err) {
       console.error('[Dusty net join]', err);
+      window.DPErrorLibrary?.capture(err, { operation: 'join-room', transport: 'legacy' });
       try { if (conn) conn.close(); } catch (_) {}
       try { if (peer) peer.destroy(); } catch (_) {}
       clearNetworkState(); showOverlay('home');
@@ -9546,11 +9548,12 @@ window.__storyTest={TK,ident,mul32,prepList,w731,lun,eng11,RQ,rqQ,SC,begin,get A
       peer: o.peer, isRoomCreator: !!o.isRoomCreator, roomPeerId: o.roomPeerId,
       nick: o.nick || 'Player', maxPlayers: o.maxPlayers || 10
     });
-    let offReady = () => {}, offRejected = () => {};
+    let offReady = () => {}, offRejected = () => {}, offPeerError = () => {};
     let timer = null;
     const ready = new Promise((resolve, reject) => {
       offReady = room.on('ready', resolve);
       offRejected = room.on('rejected', reason => reject(new Error(`Room rejected: ${reason}`)));
+      offPeerError = room.on('error', error => reject(error instanceof Error ? error : new Error(String(error && (error.message || error.type) || error))));
       timer = setTimeout(() => reject(new Error('Mesh room handshake timeout.')), Number(o.timeoutMs) || 15000);
     });
     try {
@@ -9562,7 +9565,7 @@ window.__storyTest={TK,ident,mul32,prepList,w731,lun,eng11,RQ,rqQ,SC,begin,get A
       throw error;
     } finally {
       if (timer) clearTimeout(timer);
-      offReady(); offRejected();
+      offReady(); offRejected(); offPeerError();
     }
   }
 
@@ -9644,6 +9647,7 @@ window.__storyTest={TK,ident,mul32,prepList,w731,lun,eng11,RQ,rqQ,SC,begin,get A
     net.meshEventUnsubs.push(mesh.on('roster', roster => updateMeshRoster(net, mesh, roster)));
     net.meshEventUnsubs.push(mesh.on('roomClosed', () => {
       if (net.meshClosing) return;
+      root.DPErrorLibrary?.report('ERROR_007', { operation: 'room-connection', transport: 'mesh-v2', message: 'Связь с комнатой MeshV2 потеряна.' });
       legacyCall('setLobbyStatus', 'Связь с комнатой MeshV2 потеряна.');
     }));
     updateMeshRoster(net, mesh, mesh.getRoster());
@@ -9825,6 +9829,7 @@ window.__storyTest={TK,ident,mul32,prepList,w731,lun,eng11,RQ,rqQ,SC,begin,get A
       legacy.setHomeStatus('Создаём MeshV2-комнату...');
       createMeshRoomFromUi().catch(error => {
         console.error('[Dusty MeshV2 create]', error);
+        root.DPErrorLibrary?.capture(error, { operation: 'create-room', transport: 'mesh-v2' });
         legacy.clearNetworkState();
         legacy.showOverlay('home');
         legacy.setHomeStatus('Не удалось создать MeshV2-комнату: ' + (error.message || 'ошибка сети'));
@@ -9837,6 +9842,7 @@ window.__storyTest={TK,ident,mul32,prepList,w731,lun,eng11,RQ,rqQ,SC,begin,get A
       legacy.setHomeStatus('Подключаемся к MeshV2-комнате...');
       joinMeshRoomFromUi().catch(error => {
         console.error('[Dusty MeshV2 join]', error);
+        root.DPErrorLibrary?.capture(error, { operation: 'join-room', transport: 'mesh-v2' });
         legacy.clearNetworkState();
         legacy.showOverlay('home');
         legacy.setHomeStatus('Не удалось войти в MeshV2-комнату: ' + (error.message || 'ошибка сети'));
@@ -9892,4 +9898,200 @@ window.__storyTest={TK,ident,mul32,prepList,w731,lun,eng11,RQ,rqQ,SC,begin,get A
 });
 
 </script>
+
+<script>
+/* DUSTY PLANE: ERRORS LIBRARY V1 — central catalog and DEV log viewer. */
+(() => {
+  'use strict';
+  if (window.DPErrorLibrary) return;
+  const DEV_KEY = 'dpDeveloperModeEnabled';
+  const MAX_LOGS = 300;
+  const catalog = Object.freeze({
+    ERROR_001: { ru: 'Отсутствует подключение к интернету', en: 'No internet connection' },
+    ERROR_002: { ru: 'Комната не существует или её владелец покинул её', en: 'Room does not exist or its owner has left' },
+    ERROR_003: { ru: 'Версии игры хоста и игрока не совпадают', en: 'Host and player game versions do not match' },
+    ERROR_004: { ru: 'На выбранном регионе нет доступного TURN-маршрута', en: 'No available TURN route in the selected region' },
+    ERROR_005: { ru: 'Недоступна сетевая библиотека или служба (PeerJS, TURN, Xirsys)', en: 'A required network library or service is unavailable (PeerJS, TURN, Xirsys)' },
+    ERROR_006: { ru: 'Истекло время ожидания подключения', en: 'Connection timed out' },
+    ERROR_007: { ru: 'Соединение с комнатой потеряно', en: 'Room connection was lost' },
+    ERROR_008: { ru: 'Комната заполнена', en: 'Room is full' },
+    ERROR_009: { ru: 'Неизвестная ошибка сетевого подключения', en: 'Unknown network connection error' }
+  });
+  const logs = [];
+  let viewer = null, filter = 'all', lastStatusKey = '', lastStatusAt = 0, lastReportKey = '', lastReportAt = 0;
+  const isRu = () => (document.documentElement.lang || 'ru').toLowerCase().startsWith('ru');
+  const devEnabled = () => { try { return localStorage.getItem(DEV_KEY) === '1'; } catch (_) { return false; } };
+  const messageOf = value => {
+    if (value instanceof Error) return (value.type ? String(value.type) + ': ' : '') + (value.message || value.name || 'Unknown error');
+    if (typeof value === 'string') return value;
+    try { return JSON.stringify(value); } catch (_) { return String(value); }
+  };
+  const redact = value => String(value == null ? '' : value)
+    .replace(/((?:api[_-]?key|secret|credential|password|token|authorization)\s*[:=]\s*)["']?[^"',\s}]+/ig, '$1[REDACTED]')
+    .replace(/(https?:\/\/[^?\s]+)\?[^\s]+/ig, '$1?[REDACTED]')
+    .slice(0, 1200);
+  function classify(value) {
+    const raw = messageOf(value);
+    if (navigator.onLine === false) return 'ERROR_001';
+    if (/version.{0,20}(mismatch|incompat)|верс(ия|ии).{0,30}(не совпад|несовмест)|protocol.{0,20}version/i.test(raw)) return 'ERROR_003';
+    if (/room-full|room is full|комнате уже максимальное количество|комната заполнена/i.test(raw)) return 'ERROR_008';
+    if (/peer-unavailable|peer unavailable|room does not exist|комната не существует|владелец комнаты покинул/i.test(raw)) return 'ERROR_002';
+    if (/peerjs-load|peerjs.{0,30}(not loaded|не загруж)|script.{0,20}(load|загруз).{0,20}(fail|ошиб)|network library|библиотек.{0,20}недоступ/i.test(raw)) return 'ERROR_005';
+    if (/relay-only mode requires|no configured turn|api не вернул turn|turn.{0,30}(unavailable|недоступ)|xirsys|metered.{0,20}(fail|ошиб)/i.test(raw)) return 'ERROR_004';
+    if (/timeout|timed out|истекло время|не ответил вовремя|handshake timeout/i.test(raw)) return 'ERROR_006';
+    if (/roomclosed|connection.{0,20}(closed|lost|failed)|соединение закрыто|связь с комнатой.{0,20}потерян|хост закрыл комнату/i.test(raw)) return 'ERROR_007';
+    if (/network|connection|peer|room|turn|ice|сеть|подключ|комнат/i.test(raw)) return 'ERROR_009';
+    return null;
+  }
+  function add(level, code, details) {
+    details = details || {};
+    const entry = {
+      id: Date.now() + '-' + Math.random().toString(36).slice(2,8),
+      time: new Date().toISOString(), level, code: code || '',
+      message: code && catalog[code] ? (isRu() ? catalog[code].ru : catalog[code].en) : redact(details.message || ''),
+      operation: redact(details.operation || '—'), transport: redact(details.transport || '—'),
+      region: redact(details.region || (window.DustyPlaneNetwork && window.DustyPlaneNetwork.region) || '—'),
+      source: redact(details.source || 'network'), detail: redact(details.detail || (code ? details.message : '') || '')
+    };
+    logs.push(entry);
+    if (logs.length > MAX_LOGS) logs.splice(0, logs.length - MAX_LOGS);
+    render();
+    return entry;
+  }
+  function report(code, details) {
+    if (!catalog[code]) code = 'ERROR_009';
+    details = details || {};
+    const duplicateKey = code + ':' + String(details.message || details.detail || '');
+    const now = Date.now();
+    if (duplicateKey === lastReportKey && now - lastReportAt < 1200) return null;
+    lastReportKey = duplicateKey; lastReportAt = now;
+    return add('ERROR', code, details);
+  }
+  function capture(error, context) {
+    context = context || {};
+    const code = classify(error);
+    if (!code) return null;
+    return report(code, {
+      operation: context.operation, transport: context.transport, region: context.region,
+      source: context.source, message: messageOf(error),
+      detail: [messageOf(error), error && error.stack ? String(error.stack).split('\n').slice(0,5).join('\n') : ''].filter(Boolean).join('\n')
+    });
+  }
+  function captureStatus(node) {
+    if (!node) return;
+    const message = String(node.textContent || '').trim();
+    if (!message || message.length < 8) return;
+    if (/вас выгнал владелец комнаты|you were kicked by the room owner|вы покинули комнату|you left the room/i.test(message)) return;
+    const code = classify(message);
+    if (!code) return;
+    const key = node.id + ':' + message, now = Date.now();
+    if (key === lastStatusKey && now - lastStatusAt < 1800) return;
+    lastStatusKey = key; lastStatusAt = now;
+    report(code, { operation: node.id === 'netLobbyStatus' ? 'room-status' : 'network-status', message, source: 'status-ui' });
+  }
+  function format(entry) {
+    const stamp = entry.time.slice(11,23);
+    const title = entry.code ? entry.code + ': ' + entry.message : entry.message;
+    const meta = entry.operation + ' | ' + entry.transport + ' | ' + entry.region + ' | ' + entry.source;
+    return '[' + stamp + '] ' + entry.level + (title ? ' · ' + title : '') + '\n  ' + meta + (entry.detail ? '\n  ' + entry.detail : '');
+  }
+  function fallbackCopy(text) {
+    const area = document.createElement('textarea');
+    area.value = text; area.setAttribute('readonly','');
+    area.style.cssText = 'position:fixed;left:-9999px;top:0';
+    document.body.appendChild(area); area.select();
+    let ok = false;
+    try { ok = document.execCommand('copy'); } catch (_) {}
+    area.remove();
+    add(ok ? 'INFO' : 'WARNING', '', { message: ok ? (isRu() ? 'Логи скопированы' : 'Logs copied') : (isRu() ? 'Не удалось скопировать логи' : 'Could not copy logs'), source: 'dev-console' });
+  }
+  function copyText(text) {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(
+        () => add('INFO','',{message:isRu()?'Логи скопированы':'Logs copied',source:'dev-console'}),
+        () => fallbackCopy(text)
+      );
+    } else fallbackCopy(text);
+  }
+  function render() {
+    if (!viewer) return;
+    const output = viewer.querySelector('#dpErrorLogOutput');
+    const count = viewer.querySelector('#dpErrorLogCount');
+    if (!output || !count) return;
+    const shown = logs.filter(item => filter === 'all' || (filter === 'errors' ? item.level === 'ERROR' : item.level === 'WARNING'));
+    count.textContent = shown.length + ' / ' + logs.length;
+    output.textContent = shown.slice(-100).map(format).join('\n\n') || (isRu() ? 'Ошибок и событий пока нет.' : 'No errors or events yet.');
+    const catalogNode = viewer.querySelector('#dpErrorCatalog');
+    if (catalogNode && !catalogNode.dataset.ready) {
+      catalogNode.dataset.ready = '1';
+      catalogNode.textContent = Object.entries(catalog).map(pair => pair[0] + ' — ' + (isRu() ? pair[1].ru : pair[1].en)).join('\n');
+    }
+  }
+  function mount() {
+    const panel = document.getElementById('dpDiagV2') || document.getElementById('dpDevPanel');
+    if (!panel || document.getElementById('dpErrorLibraryPanel')) return;
+    const section = document.createElement('details');
+    section.id = 'dpErrorLibraryPanel';
+    section.style.cssText = 'margin-top:10px;padding:10px;border:1px solid #64748b66;border-radius:9px;background:#0b1220;color:#f8fafc;font:12px/1.45 system-ui,sans-serif';
+    section.innerHTML = [
+      '<summary style="cursor:pointer;font-weight:700">', isRu() ? 'ERRORSlibrary · Журнал ошибок' : 'ERRORSlibrary · Error logs', '</summary>',
+      '<div style="display:flex;flex-wrap:wrap;gap:7px;align-items:center;margin:9px 0">',
+      '<select id="dpErrorLogFilter" aria-label="Log filter" style="padding:6px;border-radius:6px;background:#111827;color:#fff;border:1px solid #64748b">',
+      '<option value="all">', isRu() ? 'Все записи' : 'All entries', '</option><option value="errors">ERROR</option><option value="warnings">WARNING</option></select>',
+      '<button id="dpErrorLogCopy" type="button">', isRu() ? 'Копировать логи' : 'Copy logs', '</button>',
+      '<button id="dpErrorLogClear" type="button">', isRu() ? 'Очистить' : 'Clear', '</button>',
+      '<span id="dpErrorLogCount" style="opacity:.7;margin-left:auto">0 / 0</span></div>',
+      '<pre id="dpErrorLogOutput" style="white-space:pre-wrap;overflow-wrap:anywhere;max-height:240px;overflow:auto;background:#050a13;padding:9px;border-radius:7px">—</pre>',
+      '<details style="margin-top:8px"><summary>', isRu() ? 'Каталог кодов ошибок' : 'Error code catalog', '</summary><pre id="dpErrorCatalog" style="white-space:pre-wrap"></pre></details>',
+      '<small style="opacity:.65">', isRu() ? 'Журнал хранится в памяти до перезагрузки страницы. Секреты и токены маскируются.' : 'Logs stay in memory until page reload. Secrets and tokens are redacted.', '</small>'
+    ].join('');
+    panel.appendChild(section); viewer = section;
+    section.querySelector('#dpErrorLogFilter').addEventListener('change', event => { filter = event.target.value; render(); });
+    section.querySelector('#dpErrorLogCopy').addEventListener('click', () => copyText(logs.map(format).join('\n\n')));
+    section.querySelector('#dpErrorLogClear').addEventListener('click', () => { logs.length = 0; render(); });
+    render();
+  }
+  window.DPErrorLibrary = Object.freeze({
+    catalog, report, capture, classify,
+    getLogs: () => logs.map(item => Object.assign({},item)),
+    clear: () => { logs.length = 0; render(); }
+  });
+  window.addEventListener('error', event => capture(event.error || event.message || 'Unhandled JavaScript error', { operation:'window-error', source:event.filename || 'window' }));
+  window.addEventListener('unhandledrejection', event => capture(event.reason || 'Unhandled promise rejection', { operation:'unhandled-rejection', source:'promise' }));
+  const statusObserver = new MutationObserver(records => {
+    for (const record of records) {
+      const node = record.target.nodeType === 1 ? record.target : record.target.parentElement;
+      if (node && (node.id === 'netHomeStatus' || node.id === 'netLobbyStatus')) captureStatus(node);
+    }
+  });
+  function observeStatuses() {
+    ['netHomeStatus','netLobbyStatus'].forEach(id => {
+      const node = document.getElementById(id);
+      if (node && !node.dataset.dpErrorObserved) {
+        node.dataset.dpErrorObserved = '1';
+        statusObserver.observe(node,{childList:true,characterData:true,subtree:true});
+      }
+    });
+  }
+  function boot() {
+    mount(); observeStatuses();
+    const bodyObserver = new MutationObserver(() => { mount(); observeStatuses(); });
+    bodyObserver.observe(document.body,{childList:true,subtree:true});
+    document.addEventListener('change', event => {
+      if (event.target && event.target.id === 'dpDevCheckbox') {
+        const panel = document.getElementById('dpErrorLibraryPanel');
+        if (panel) panel.hidden = !devEnabled();
+      }
+    });
+    const syncVisibility = () => {
+      const panel = document.getElementById('dpErrorLibraryPanel');
+      if (panel) panel.hidden = !devEnabled();
+    };
+    syncVisibility();
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded',boot,{once:true});
+  else boot();
+})();
+</script>
+
 </body></html>
