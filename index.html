@@ -465,8 +465,19 @@ html:not(.dp-net) #dpChatRoot{display:none!important}
    2) Добавьте НОВУЮ запись в НАЧАЛО GAME_CHANGELOG: v, date, title и items (ru и en).
    Окно со списком изменений открывается у игрока один раз после обновления.
    ===================================================================== */
-window.GAME_VERSION = '1.4.2';
+window.GAME_VERSION = '1.4.3';
 window.GAME_CHANGELOG = [
+  { v: '1.4.3', date: '2026-12-05',
+    title: { ru: 'MeshV2 по умолчанию', en: 'MeshV2 default networking' },
+    items: {
+      ru: ['MeshV2 теперь используется по умолчанию при создании и входе в комнаты.',
+           'Legacy можно выбрать только при включённом режиме разработчика.',
+           'Исправлена последовательность загрузки PeerJS для MeshV2: библиотека загружается до создания соединения.',
+           'Быстрые кнопки REC/STOP для записи сетевого трафика доступны только в режиме разработчика.'],
+      en: ['MeshV2 is now the default when creating or joining rooms.',
+           'Legacy can be selected only while Developer Mode is enabled.',
+           'Fixed the PeerJS lazy-loading order for MeshV2 before creating a connection.',
+           'Quick traffic REC/STOP controls are available only in Developer Mode.'] } },
   { v: '1.4.2', date: '2026-12-04',
     title: { ru: 'Экспериментальный MeshV2', en: 'Experimental MeshV2' },
     items: {
