@@ -2713,6 +2713,7 @@ requestAnimationFrame(loop);
     } catch (error) {
       console.warn('[Dusty Plane] TURN не загрузился (' + selectedRegion + '):', error);
       const provider = selectedRegion === 'asia' ? 'Xirsys Singapore' : 'Metered Europe';
+      window.DPErrorLibrary?.report('ERROR_004', { operation: 'resolve-ice-servers', transport: selectedRegion === 'asia' ? 'xirsys' : 'metered', region: selectedRegion, message: provider + ' TURN недоступен' });
       return { iceServers: [], source: provider + ' TURN недоступен — relay-only подключение отменено', region: selectedRegion };
     }
   }  function peerOptionsWithIce(iceServers) {
@@ -3093,6 +3094,7 @@ requestAnimationFrame(loop);
   }
   function hostDisconnected() {
     if (NET.role !== 'guest') return;
+    window.DPErrorLibrary?.report('ERROR_002', { operation: 'host-left', transport: NET.networkMode || 'legacy', region: NET.region, message: 'Host closed or left the room.' });
     try { if (NET.peer) NET.peer.destroy(); } catch (_) {}
     clearNetworkState();
     if (typeof S !== 'undefined') S = null;
