@@ -73,6 +73,29 @@ function getAllowedOrigins() {
   return new Set([...DEFAULT_ALLOWED_ORIGINS, ...configured]);
 }
 
+function isAllowedOrigin(origin) {
+  if (getAllowedOrigins().has(origin)) return true;
+
+  if (String(process.env.TURN_ALLOW_LOCALHOST_TEST || '').toLowerCase() !== 'true') {
+    return false;
+  }
+
+  try {
+    const parsed = new URL(origin);
+    const port = Number(parsed.port);
+
+    return parsed.protocol === 'http:' &&
+      parsed.hostname === '127.0.0.1' &&
+      parsed.port !== '' &&
+      Number.isInteger(port) &&
+      port >= 1 &&
+      port <= 65535 &&
+      parsed.origin === origin;
+  } catch {
+    return false;
+  }
+}
+
 function applyHeaders(req, res) {
   res.setHeader('Cache-Control', 'no-store, max-age=0');
   res.setHeader('Pragma', 'no-cache');
@@ -89,7 +112,7 @@ function applyHeaders(req, res) {
     // explicit Fetch Metadata same-origin signal in that case.
     return String((req.headers || {})['sec-fetch-site'] || '').toLowerCase() === 'same-origin';
   }
-  if (!getAllowedOrigins().has(origin)) return false;
+  if (!isAllowedOrigin(origin)) return false;
 
   res.setHeader('Access-Control-Allow-Origin', origin);
   res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS');
